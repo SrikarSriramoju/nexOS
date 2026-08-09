@@ -1,10 +1,10 @@
-package com.backend.backend;
+package com.nexos;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 
 @SpringBootTest
-class BackendApplicationTests {
+class NexosApplicationTests {
 
 	@Test
 	void contextLoads() {
