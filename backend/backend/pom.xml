@@ -52,6 +52,13 @@
 			<scope>runtime</scope>
 		</dependency>
 
+		<!-- Hibernate SQLite Dialect (required for Hibernate 6+) -->
+		<dependency>
+			<groupId>org.hibernate.orm</groupId>
+			<artifactId>hibernate-community-dialects</artifactId>
+			<scope>runtime</scope>
+		</dependency>
+
 		<!-- Docker Java Client (for future Docker integration) -->
 		<dependency>
 			<groupId>com.github.docker-java</groupId>
