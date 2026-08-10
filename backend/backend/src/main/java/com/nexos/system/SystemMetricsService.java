@@ -6,7 +6,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
-import java.io.BufferedReader;
 import java.io.IOException;
 import java.lang.management.ManagementFactory;
 import java.lang.management.OperatingSystemMXBean;
@@ -30,6 +29,9 @@ public class SystemMetricsService {
     private final AtomicReference<Long> lastNetworkRx = new AtomicReference<>(0L);
     private final AtomicReference<Long> lastNetworkTx = new AtomicReference<>(0L);
     private final AtomicReference<Instant> lastCollectTime = new AtomicReference<>(Instant.now());
+
+    private final boolean isLinux = System.getProperty("os.name").toLowerCase().contains("linux");
+    private final boolean isWindows = System.getProperty("os.name").toLowerCase().contains("windows");
 
     public SystemInfo getSystemInfo() throws IOException {
         String hostname = getHostname();
@@ -99,8 +101,8 @@ public class SystemMetricsService {
             } catch (Exception e) {
                 // Not available on all platforms
             }
-        } else {
-            // Fallback: read /proc/stat
+        } else if (isLinux) {
+            // Linux fallback: read /proc/stat
             try {
                 List<String> lines = Files.readAllLines(Paths.get("/proc/stat"));
                 for (String line : lines) {
@@ -129,17 +131,26 @@ public class SystemMetricsService {
             } catch (IOException e) {
                 log.debug("Could not read /proc/stat: {}", e.getMessage());
             }
+        } else {
+            // Windows/other: use OS MXBean or fallback
+            try {
+                cpu.setUsagePercent(osBean.getSystemLoadAverage() >= 0 ? osBean.getSystemLoadAverage() * 100 : 0);
+            } catch (Exception e) {
+                cpu.setUsagePercent(0);
+            }
         }
 
         // CPU temperature (Linux specific)
-        try {
-            List<String> lines = Files.readAllLines(Paths.get("/sys/class/thermal/thermal_zone0/temp"));
-            if (!lines.isEmpty()) {
-                long temp = Long.parseLong(lines.get(0).trim());
-                cpu.setTemperature(temp / 1000.0); // Convert from millidegrees
+        if (isLinux) {
+            try {
+                List<String> lines = Files.readAllLines(Paths.get("/sys/class/thermal/thermal_zone0/temp"));
+                if (!lines.isEmpty()) {
+                    long temp = Long.parseLong(lines.get(0).trim());
+                    cpu.setTemperature(temp / 1000.0); // Convert from millidegrees
+                }
+            } catch (IOException e) {
+                // Not available
             }
-        } catch (IOException e) {
-            // Not available
         }
     }
 
@@ -154,18 +165,20 @@ public class SystemMetricsService {
         memory.setUsagePercent(totalMemoryBytes > 0 ?
                 (double) memory.getUsedBytes() / totalMemoryBytes * 100.0 : 0.0);
 
-        // Try to get cached/buffered memory from /proc/meminfo
-        try {
-            List<String> lines = Files.readAllLines(Paths.get("/proc/meminfo"));
-            for (String line : lines) {
-                if (line.startsWith("Cached:")) {
-                    memory.setCachedBytes(parseKbToBytes(line));
-                } else if (line.startsWith("Buffers:")) {
-                    memory.setBufferBytes(parseKbToBytes(line));
+        // Try to get cached/buffered memory from /proc/meminfo (Linux only)
+        if (isLinux) {
+            try {
+                List<String> lines = Files.readAllLines(Paths.get("/proc/meminfo"));
+                for (String line : lines) {
+                    if (line.startsWith("Cached:")) {
+                        memory.setCachedBytes(parseKbToBytes(line));
+                    } else if (line.startsWith("Buffers:")) {
+                        memory.setBufferBytes(parseKbToBytes(line));
+                    }
                 }
+            } catch (IOException e) {
+                log.debug("Could not read /proc/meminfo: {}", e.getMessage());
             }
-        } catch (IOException e) {
-            log.debug("Could not read /proc/meminfo: {}", e.getMessage());
         }
     }
 
@@ -173,16 +186,18 @@ public class SystemMetricsService {
         if (osBean instanceof com.sun.management.OperatingSystemMXBean sunOsBean) {
             return sunOsBean.getTotalPhysicalMemorySize();
         }
-        // Fallback: read from /proc/meminfo
-        try {
-            List<String> lines = Files.readAllLines(Paths.get("/proc/meminfo"));
-            for (String line : lines) {
-                if (line.startsWith("MemTotal:")) {
-                    return parseKbToBytes(line);
+        // Fallback: read from /proc/meminfo (Linux only)
+        if (isLinux) {
+            try {
+                List<String> lines = Files.readAllLines(Paths.get("/proc/meminfo"));
+                for (String line : lines) {
+                    if (line.startsWith("MemTotal:")) {
+                        return parseKbToBytes(line);
+                    }
                 }
+            } catch (IOException e) {
+                log.debug("Could not read /proc/meminfo: {}", e.getMessage());
             }
-        } catch (IOException e) {
-            log.debug("Could not read /proc/meminfo: {}", e.getMessage());
         }
         return 0;
     }
@@ -191,16 +206,18 @@ public class SystemMetricsService {
         if (osBean instanceof com.sun.management.OperatingSystemMXBean sunOsBean) {
             return sunOsBean.getFreePhysicalMemorySize();
         }
-        // Fallback: read from /proc/meminfo
-        try {
-            List<String> lines = Files.readAllLines(Paths.get("/proc/meminfo"));
-            for (String line : lines) {
-                if (line.startsWith("MemAvailable:") || line.startsWith("MemFree:")) {
-                    return parseKbToBytes(line);
+        // Fallback: read from /proc/meminfo (Linux only)
+        if (isLinux) {
+            try {
+                List<String> lines = Files.readAllLines(Paths.get("/proc/meminfo"));
+                for (String line : lines) {
+                    if (line.startsWith("MemAvailable:") || line.startsWith("MemFree:")) {
+                        return parseKbToBytes(line);
+                    }
                 }
+            } catch (IOException e) {
+                log.debug("Could not read /proc/meminfo: {}", e.getMessage());
             }
-        } catch (IOException e) {
-            log.debug("Could not read /proc/meminfo: {}", e.getMessage());
         }
         return 0;
     }
@@ -221,83 +238,98 @@ public class SystemMetricsService {
     }
 
     private void collectNetworkMetrics(SystemMetrics.NetworkMetrics network) {
-        try {
-            List<String> lines = Files.readAllLines(Paths.get("/proc/net/dev"));
-            long rx = 0, tx = 0;
+        if (isLinux) {
+            try {
+                List<String> lines = Files.readAllLines(Paths.get("/proc/net/dev"));
+                long rx = 0, tx = 0;
 
-            for (String line : lines) {
-                String[] parts = line.trim().split("\\s+");
-                if (parts.length >= 10) {
-                    if (!parts[0].equals("lo:")) { // Exclude loopback
-                        rx += Long.parseLong(parts[1]);
-                        tx += Long.parseLong(parts[9]);
+                for (String line : lines) {
+                    String[] parts = line.trim().split("\\s+");
+                    if (parts.length >= 10) {
+                        if (!parts[0].equals("lo:")) { // Exclude loopback
+                            rx += Long.parseLong(parts[1]);
+                            tx += Long.parseLong(parts[9]);
+                        }
                     }
                 }
-            }
 
-            Instant now = Instant.now();
-            Instant lastTime = lastCollectTime.getAndSet(now);
-            long lastRx = lastNetworkRx.getAndSet(rx);
-            long lastTx = lastNetworkTx.getAndSet(tx);
+                Instant now = Instant.now();
+                Instant lastTime = lastCollectTime.getAndSet(now);
+                long lastRx = lastNetworkRx.getAndSet(rx);
+                long lastTx = lastNetworkTx.getAndSet(tx);
 
-            long timeDelta = java.time.Duration.between(lastTime, now).toMillis();
-            if (timeDelta > 0) {
-                network.setDownloadBytesPerSecond((rx - lastRx) * 1000 / timeDelta);
-                network.setUploadBytesPerSecond((tx - lastTx) * 1000 / timeDelta);
-            } else {
-                network.setDownloadBytesPerSecond(0);
-                network.setUploadBytesPerSecond(0);
+                long timeDelta = java.time.Duration.between(lastTime, now).toMillis();
+                if (timeDelta > 0) {
+                    network.setDownloadBytesPerSecond((rx - lastRx) * 1000 / timeDelta);
+                    network.setUploadBytesPerSecond((tx - lastTx) * 1000 / timeDelta);
+                } else {
+                    network.setDownloadBytesPerSecond(0);
+                    network.setUploadBytesPerSecond(0);
+                }
+            } catch (IOException e) {
+                log.debug("Could not read /proc/net/dev: {}", e.getMessage());
             }
-        } catch (IOException e) {
-            log.debug("Could not read /proc/net/dev: {}", e.getMessage());
+        } else {
+            // Windows/other: network metrics not available
+            network.setDownloadBytesPerSecond(0);
+            network.setUploadBytesPerSecond(0);
         }
     }
 
     private String getHostname() {
-        try {
-            List<String> lines = Files.readAllLines(Paths.get("/etc/hostname"));
-            if (!lines.isEmpty()) return lines.get(0).trim();
-        } catch (IOException e) {
-            // fallback
+        if (isLinux) {
+            try {
+                List<String> lines = Files.readAllLines(Paths.get("/etc/hostname"));
+                if (!lines.isEmpty()) return lines.get(0).trim();
+            } catch (IOException e) {
+                // fallback
+            }
         }
-        return System.getenv("HOSTNAME") != null ? System.getenv("HOSTNAME") : "localhost";
+        return System.getenv("HOSTNAME") != null ? System.getenv("HOSTNAME") :
+               System.getenv("COMPUTERNAME") != null ? System.getenv("COMPUTERNAME") : "localhost";
     }
 
     private long getUptimeSeconds() {
-        try {
-            List<String> lines = Files.readAllLines(Paths.get("/proc/uptime"));
-            if (!lines.isEmpty()) {
-                String[] parts = lines.get(0).split("\\s+");
-                return (long) Double.parseDouble(parts[0]);
+        if (isLinux) {
+            try {
+                List<String> lines = Files.readAllLines(Paths.get("/proc/uptime"));
+                if (!lines.isEmpty()) {
+                    String[] parts = lines.get(0).split("\\s+");
+                    return (long) Double.parseDouble(parts[0]);
+                }
+            } catch (IOException e) {
+                // fallback
             }
-        } catch (IOException e) {
-            // fallback
         }
         return (System.currentTimeMillis() - ManagementFactory.getRuntimeMXBean().getStartTime()) / 1000;
     }
 
     private String getCpuModel() {
-        try {
-            List<String> lines = Files.readAllLines(Paths.get("/proc/cpuinfo"));
-            for (String line : lines) {
-                if (line.startsWith("model name")) {
-                    return line.split(":")[1].trim();
+        if (isLinux) {
+            try {
+                List<String> lines = Files.readAllLines(Paths.get("/proc/cpuinfo"));
+                for (String line : lines) {
+                    if (line.startsWith("model name")) {
+                        return line.split(":")[1].trim();
+                    }
                 }
+            } catch (IOException e) {
+                // fallback
             }
-        } catch (IOException e) {
-            // fallback
         }
         return System.getProperty("os.arch");
     }
 
     private String getKernelVersion() {
-        try {
-            List<String> lines = Files.readAllLines(Paths.get("/proc/version"));
-            if (!lines.isEmpty()) {
-                return lines.get(0).split(" ")[2]; // Linux version
+        if (isLinux) {
+            try {
+                List<String> lines = Files.readAllLines(Paths.get("/proc/version"));
+                if (!lines.isEmpty()) {
+                    return lines.get(0).split(" ")[2]; // Linux version
+                }
+            } catch (IOException e) {
+                // fallback
             }
-        } catch (IOException e) {
-            // fallback
         }
         return System.getProperty("os.version");
     }
