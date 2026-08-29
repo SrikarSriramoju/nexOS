@@ -20,8 +20,11 @@ public class Session {
     @JoinColumn(name = "user_id", nullable = false)
     private User user;
 
-    @Column(name = "refresh_token_hash", nullable = false, unique = true)
+    @Column(name = "refresh_token_hash", nullable = false)
     private String refreshTokenHash;
+
+    @Column(name = "refresh_token_lookup", nullable = false, unique = true)
+    private String refreshTokenLookup;
 
     @Column(name = "created_at")
     private Instant createdAt = Instant.now();

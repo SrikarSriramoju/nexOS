@@ -36,4 +36,22 @@ public class Argon2PasswordEncoder implements PasswordEncoder {
         Hash hash = encoder.hash(rawPassword.toString());
         return hash.getResult();
     }
+
+    /**
+     * SHA-256 hex digest of a token, used as a cookie-safe lookup key.
+     * Argon2id hashes contain ',' and '$' which are invalid in Set-Cookie
+     * values per RFC 6265, so we use SHA-256 to address sessions by cookie.
+     */
+    public String sha256Hex(String value) {
+        if (value == null) return null;
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] digest = md.digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(digest.length * 2);
+            for (byte b : digest) sb.append(String.format("%02x", b));
+            return sb.toString();
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 not available", e);
+        }
+    }
 }

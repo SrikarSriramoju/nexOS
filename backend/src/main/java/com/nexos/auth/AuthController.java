@@ -34,9 +34,9 @@ public class AuthController {
         }
 
         String accessToken = jwtService.generateAccessToken(user);
-        Session session = sessionService.createSession(user, null, null);
+        SessionService.SessionResult result = sessionService.createSession(user, null, null);
 
-        Cookie refreshCookie = new Cookie("refresh_token", session.getRefreshTokenHash());
+        Cookie refreshCookie = new Cookie("refresh_token", result.refreshToken());
         refreshCookie.setHttpOnly(true);
         refreshCookie.setSecure(true);
         refreshCookie.setPath("/");

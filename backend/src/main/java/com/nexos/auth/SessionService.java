@@ -15,54 +15,60 @@ public class SessionService {
     private final Argon2PasswordEncoder passwordEncoder;
 
     @Transactional
-    public Session createSession(User user, String userAgent, String ipAddress) {
+    public SessionResult createSession(User user, String userAgent, String ipAddress) {
         String refreshToken = jwtService.generateRefreshToken(user);
+        // Argon2id hash for verification, SHA-256 hash for cookie lookup.
+        // The Argon2id hash contains ',' and '$' which are invalid in a
+        // Set-Cookie value (RFC 6265), so we never put it in the cookie.
         String refreshTokenHash = passwordEncoder.encode(refreshToken);
+        String refreshTokenLookup = passwordEncoder.sha256Hex(refreshToken);
 
         Session session = Session.builder()
                 .user(user)
                 .refreshTokenHash(refreshTokenHash)
+                .refreshTokenLookup(refreshTokenLookup)
                 .expiresAt(Instant.now().plusSeconds(jwtService.getAccessTokenTtlSeconds() * 24 * 30))
                 .userAgent(userAgent)
                 .ipAddress(ipAddress)
                 .build();
 
-        return sessionRepository.save(session);
+        Session saved = sessionRepository.save(session);
+        return new SessionResult(saved, refreshToken);
     }
+
+    /** Returned by createSession so the controller can put the plain token in the cookie. */
+    public record SessionResult(Session session, String refreshToken) {}
 
     @Transactional
     public Optional<String> refreshAccessToken(String refreshToken, String userAgent, String ipAddress) {
-        // Look up by hashed token: we hash the incoming refresh token using
-        // the same Argon2 encoder and find a matching row.
-        // Because Argon2 uses a random salt, the same plaintext produces a
-        // different hash each time. So we must look up by trying to verify
-        // every session against the incoming token. This is O(n) per refresh
-        // — fine for single-user home-server, but a smarter design (e.g.
-        // store a deterministic hash like SHA-256) would scale better.
-        for (Session session : sessionRepository.findAll()) {
-            if (session.getRefreshTokenHash() != null
-                    && passwordEncoder.matches(refreshToken, session.getRefreshTokenHash())) {
-                if (!session.isValid()) {
-                    sessionRepository.delete(session);
-                    return Optional.empty();
-                }
-                String newAccessToken = jwtService.generateAccessToken(session.getUser());
-                return Optional.of(newAccessToken);
-            }
+        if (refreshToken == null) return Optional.empty();
+        // The cookie carries the plain refresh token. We look up the session
+        // by SHA-256 lookup key (cookie-safe: no commas, no '$') and then
+        // verify the plain token against the Argon2id hash for security.
+        String lookup = passwordEncoder.sha256Hex(refreshToken);
+        var sessionOpt = sessionRepository.findByRefreshTokenLookup(lookup);
+        if (sessionOpt.isEmpty()) return Optional.empty();
+        Session session = sessionOpt.get();
+        if (!passwordEncoder.matches(refreshToken, session.getRefreshTokenHash())) {
+            return Optional.empty();
         }
-        return Optional.empty();
+        if (!session.isValid()) {
+            sessionRepository.delete(session);
+            return Optional.empty();
+        }
+        return Optional.of(jwtService.generateAccessToken(session.getUser()));
     }
 
     @Transactional
     public void revokeSession(String refreshToken) {
-        for (Session session : sessionRepository.findAll()) {
-            if (session.getRefreshTokenHash() != null
-                    && passwordEncoder.matches(refreshToken, session.getRefreshTokenHash())) {
+        if (refreshToken == null) return;
+        String lookup = passwordEncoder.sha256Hex(refreshToken);
+        sessionRepository.findByRefreshTokenLookup(lookup).ifPresent(session -> {
+            if (passwordEncoder.matches(refreshToken, session.getRefreshTokenHash())) {
                 session.setRevokedAt(Instant.now());
                 sessionRepository.save(session);
-                return;
             }
-        }
+        });
     }
 
     @Transactional

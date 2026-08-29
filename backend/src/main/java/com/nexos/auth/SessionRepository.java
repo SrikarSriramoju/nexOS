@@ -12,6 +12,7 @@ import java.util.Optional;
 @Repository
 public interface SessionRepository extends JpaRepository<Session, Long> {
     Optional<Session> findByRefreshTokenHash(String refreshTokenHash);
+    Optional<Session> findByRefreshTokenLookup(String refreshTokenLookup);
     List<Session> findByUser(User user);
 
     @Modifying

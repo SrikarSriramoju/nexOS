@@ -16,6 +16,7 @@
     <properties>
         <java.version>25</java.version>
         <jjwt.version>0.12.6</jjwt.version>
+        <hibernate-community-dialects.version>7.4.6.Final</hibernate-community-dialects.version>
     </properties>
     <dependencies>
         <dependency>
@@ -64,6 +65,13 @@
             <version>${jjwt.version}</version>
             <scope>runtime</scope>
         </dependency>
+        <!-- Hibernate 7 no longer bundles community dialects; SQLite lives here -->
+        <dependency>
+            <groupId>org.hibernate</groupId>
+            <artifactId>hibernate-community-dialects</artifactId>
+            <version>${hibernate-community-dialects.version}</version>
+        </dependency>
+
         <!-- Argon2id via password4j (BCrypt as fallback) -->
         <dependency>
             <groupId>com.password4j</groupId>
