@@ -13,10 +13,6 @@
   }
 
   html {
-    /* Dark mode enabled by default */
-  }
-
-  html.dark {
     color-scheme: dark;
   }
 
@@ -50,9 +46,5 @@
   .scrollbar-thin::-webkit-scrollbar-thumb {
     background-color: theme('colors.nexos.border');
     border-radius: 3px;
-  }
-
-  .scrollbar-thin::-webkit-scrollbar-thumb:hover {
-    background-color: theme('colors.nexos.text.secondary');
   }
 }

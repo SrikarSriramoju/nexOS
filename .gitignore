@@ -1,0 +1,45 @@
+# Gradle / Maven
+backend/build/
+backend/target/
+backend/.mvn/wrapper/maven-wrapper.jar
+backend/*.db
+
+# Node
+frontend/node_modules/
+frontend/dist/
+frontend/dist-ssr/
+frontend/.turbo/
+frontend/package-lock.json
+
+# Logs
+*.log
+npm-debug.log*
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.idea/
+*.iml
+.vscode/
+*.swp
+*.swo
+.project
+.classpath
+
+# Secrets
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+
+# Runtime
+*.pid
+*.seed
+*.pid.lock
+
+# Misc
+*.bak
+*.tmp

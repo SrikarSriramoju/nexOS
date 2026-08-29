@@ -1,0 +1,36 @@
+nexos:
+  filesystem:
+    root: /DATA
+  metrics:
+    interval-ms: 1000
+  jwt:
+    access-token-ttl-minutes: 15
+    refresh-token-ttl-days: 30
+    secret: ${NEXOS_JWT_SECRET:changeme-in-production-use-a-64-char-random-env-var}
+  setup:
+    initialized: false
+  rate-limit:
+    login:
+      max-attempts: 5
+      lockout-duration-minutes: 15
+
+server:
+  port: 8080
+
+spring:
+  application:
+    name: nexos-backend
+  datasource:
+    url: jdbc:sqlite:nexos.db?journal_mode=WAL
+    driver-class-name: org.sqlite.JDBC
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: false
+  web:
+    resources:
+      static-locations: classpath:/static/
+
+logging:
+  level:
+    com.nexos: DEBUG

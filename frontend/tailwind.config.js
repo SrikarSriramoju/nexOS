@@ -2,13 +2,12 @@
 export default {
   content: [
     "./index.html",
-    "./src/**/*.{js,jsx}",
+    "./src/**/*.{js,ts,jsx,tsx}",
   ],
   darkMode: 'class',
   theme: {
     extend: {
       colors: {
-        // Dark-first palette per architecture doc 1
         nexos: {
           base: '#0f1115',
           surface: '#161923',
@@ -29,17 +28,8 @@ export default {
         mono: ['JetBrains Mono', 'monospace'],
       },
       borderRadius: {
-        'card': '8px',
-        'input': '6px',
-      },
-      spacing: {
-        '4': '4px',
-        '8': '8px',
-        '12': '12px',
-        '16': '16px',
-        '24': '24px',
-        '32': '32px',
-        '48': '48px',
+        card: '8px',
+        input: '6px',
       },
     },
   },
