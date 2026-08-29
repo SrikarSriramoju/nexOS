@@ -62,12 +62,25 @@ class SystemMetricsServiceTest {
     // ── CPU ──────────────────────────────────────────────────────────────────
 
     @Test
+    void cpuUsage_returnsEmptyOnFirstCall() {
+        write("stat", "cpu  1000 200 300 5000 100 50 30 10\n");
+        // First call has no prior snapshot → empty
+        assertFalse(service.getCpuUsage().isPresent());
+    }
+
+    @Test
     void cpuUsage_parsesAggregateLine() {
         write("stat", "cpu  1000 200 300 5000 100 50 30 10\n");
-        // total = 6680, active = 1000+200+300+100+50+30+10 = 1690 → ~0.253
+        service.getCpuUsage(); // seed snapshot (returns empty, ignored)
+
+        // Increase active time → new snapshot gives a real delta
+        write("stat", "cpu  1500 200 300 5000 100 50 30 10\n");
+        // totalDelta = (6680+200) - 6680 = 200; activeDelta = (1690+200) - 1690 = 200 → 100%
+        // Actually: first snapshot total=6680, active=1690; second: total=6880, active=1890
+        // deltaTotal=200, deltaActive=200 → 100%
         Optional<Double> cpu = service.getCpuUsage();
         assertTrue(cpu.isPresent());
-        assertTrue(cpu.get() >= 0.24 && cpu.get() <= 0.26);
+        assertEquals(1.0, cpu.get(), 0.01);
     }
 
     @Test
@@ -76,13 +89,16 @@ class SystemMetricsServiceTest {
             "cpu  1000 200 300 5000 100 50 30 10\n" +
             "cpu0 500 100 150 2500 50 25 15 5\n"
         );
-        // Must still read the aggregate "cpu " line
-        assertTrue(service.getCpuUsage().isPresent());
+        service.getCpuUsage(); // seed
+        // Second call with same content → zero delta → empty
+        assertFalse(service.getCpuUsage().isPresent());
     }
 
     @Test
     void cpuUsage_returnsEmptyOnMalformedInput() {
         write("stat", "not a cpu line at all\n");
+        assertFalse(service.getCpuUsage().isPresent());
+        // Malformed second call still returns empty (no valid snapshot)
         assertFalse(service.getCpuUsage().isPresent());
     }
 

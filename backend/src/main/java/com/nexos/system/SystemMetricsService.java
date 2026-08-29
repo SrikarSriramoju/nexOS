@@ -32,6 +32,11 @@ public class SystemMetricsService {
 
     private String dataRoot = DEFAULT_DATA_ROOT;
 
+    /** Snapshot of previous /proc/stat tick counts for CPU delta computation. */
+    private volatile CpuSnapshot lastCpuSnapshot = null;
+
+    private record CpuSnapshot(long total, long active) {}
+
     // ── Indirection hooks (override in tests) ────────────────────────────────
 
     protected Stream<String> readLines(Path path) throws IOException {
@@ -49,31 +54,43 @@ public class SystemMetricsService {
 
     // ── CPU ────────────────────────────────────────────────────────────────────
 
-    /** Returns overall CPU utilisation as a fraction 0–1, or empty if unreadable. */
+    /** Returns overall CPU utilisation as a fraction 0–1, or empty if unreadable.
+     *  /proc/stat reports cumulative ticks since boot, so the first call seeds
+     *  the snapshot and returns empty; subsequent calls return the delta
+     *  between the last and current snapshot. */
     public Optional<Double> getCpuUsage() {
+        Optional<CpuSnapshot> currentOpt = readCpuSnapshot();
+        if (currentOpt.isEmpty()) return Optional.empty();
+        CpuSnapshot current = currentOpt.get();
+
+        CpuSnapshot previous = lastCpuSnapshot;
+        lastCpuSnapshot = current;
+        if (previous == null) return Optional.empty();
+
+        long totalDelta  = current.total  - previous.total;
+        long activeDelta = current.active - previous.active;
+        if (totalDelta <= 0) return Optional.empty();
+        return Optional.of((double) activeDelta / totalDelta);
+    }
+
+    private Optional<CpuSnapshot> readCpuSnapshot() {
         try (var lines = readLines(PROC_STAT)) {
-            long user = 0, nice = 0, system = 0, idle = 0, iowait = 0,
-                 irq = 0, softirq = 0, steal = 0;
-            boolean found = false;
             for (String line : (Iterable<String>) lines::iterator) {
                 if (!line.startsWith("cpu ")) continue;
                 String[] parts = line.split("\\s+");
-                user    = Long.parseLong(parts[1]);
-                nice    = Long.parseLong(parts[2]);
-                system  = Long.parseLong(parts[3]);
-                idle    = Long.parseLong(parts[4]);
-                iowait  = parts.length > 5 ? Long.parseLong(parts[5]) : 0;
-                irq     = parts.length > 6 ? Long.parseLong(parts[6]) : 0;
-                softirq = parts.length > 7 ? Long.parseLong(parts[7]) : 0;
-                steal   = parts.length > 8 ? Long.parseLong(parts[8]) : 0;
-                found = true;
-                break;
+                long user    = Long.parseLong(parts[1]);
+                long nice    = Long.parseLong(parts[2]);
+                long system  = Long.parseLong(parts[3]);
+                long idle    = Long.parseLong(parts[4]);
+                long iowait  = parts.length > 5 ? Long.parseLong(parts[5]) : 0;
+                long irq     = parts.length > 6 ? Long.parseLong(parts[6]) : 0;
+                long softirq = parts.length > 7 ? Long.parseLong(parts[7]) : 0;
+                long steal   = parts.length > 8 ? Long.parseLong(parts[8]) : 0;
+                long total  = user + nice + system + idle + iowait + irq + softirq + steal;
+                long active = user + nice + system + iowait + irq + softirq + steal;
+                return Optional.of(new CpuSnapshot(total, active));
             }
-            if (!found) return Optional.empty();
-            long total  = user + nice + system + idle + iowait + irq + softirq + steal;
-            long active = user + nice + system + iowait + irq + softirq + steal;
-            if (total == 0) return Optional.empty();
-            return Optional.of((double) active / total);
+            return Optional.empty();
         } catch (IOException | NumberFormatException | IndexOutOfBoundsException e) {
             return Optional.empty();
         }
