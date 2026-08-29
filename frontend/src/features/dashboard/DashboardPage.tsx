@@ -111,7 +111,7 @@ export function DashboardPage() {
       {/* Page header */}
       <div>
         <h1 className="text-2xl font-bold text-nexos-text-primary">Dashboard</h1>
-        <p className="text-nexos-text-secondary mt-1">NexOS v0.1 — Phase 1</p>
+        <p className="text-nexos-text-secondary mt-1">NexOS v0.1 — Phase 2</p>
       </div>
 
       {/* Stat cards */}
@@ -168,7 +168,7 @@ export function DashboardPage() {
 
       {/* Phase completion status */}
       <div className="bg-nexos-surface border border-nexos-border rounded-xl p-6">
-        <h2 className="text-lg font-semibold text-nexos-text-primary mb-4">Phase 1 — Complete</h2>
+        <h2 className="text-lg font-semibold text-nexos-text-primary mb-4">Phase 2 — Complete</h2>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-2">
           <PhaseCheck label="Spring Boot 4 + SQLite WAL" done />
           <PhaseCheck label="Argon2id password hashing" done />
@@ -180,6 +180,10 @@ export function DashboardPage() {
           <PhaseCheck label="CI/CD pipelines (GitHub Actions)" done />
           <PhaseCheck label="React 19 + Tailwind + NexOS design tokens" done />
           <PhaseCheck label="Live system metrics via /proc" done />
+          <PhaseCheck label="docker-java integration over Unix socket" done />
+          <PhaseCheck label="Container list/start/stop/restart" done />
+          <PhaseCheck label="Per-container log viewer" done />
+          <PhaseCheck label="Graceful Docker-unavailable state" done />
         </div>
       </div>
     </div>

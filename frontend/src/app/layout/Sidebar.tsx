@@ -10,10 +10,12 @@ import {
   ChevronLeft,
   ChevronRight,
   Cpu,
+  Container,
 } from 'lucide-react'
 
 const navigation = [
   { name: 'Dashboard', href: '/', icon: LayoutDashboard, disabled: false },
+  { name: 'Docker', href: '/docker', icon: Container, disabled: false },
   { name: 'Files', href: '/files', icon: FolderKanban, disabled: false },
   { name: 'Terminal', href: '/terminal', icon: Terminal, disabled: false },
   { name: 'System', href: '/system', icon: Server, disabled: true },
@@ -82,7 +84,7 @@ export function Sidebar({ isCollapsed, onToggle, className = '' }: SidebarProps)
       {!isCollapsed && (
         <div className="p-4 border-t border-nexos-border">
           <p className="text-xs text-nexos-text-secondary">NexOS v0.1</p>
-          <p className="text-xs text-nexos-text-secondary mt-1">Phase 1 — Auth & CI/CD</p>
+          <p className="text-xs text-nexos-text-secondary mt-1">Phase 2 — Docker</p>
         </div>
       )}
     </aside>

@@ -4,6 +4,7 @@ import { AppShell } from './app/layout/AppShell'
 import { LoginPage } from './features/auth/LoginPage'
 import { SetupPage } from './features/auth/SetupPage'
 import { DashboardPage } from './features/dashboard/DashboardPage'
+import { DockerPage } from './features/docker/DockerPage'
 import { FilesPage } from './features/files/FilesPage'
 import { TerminalPage } from './features/terminal/TerminalPage'
 import { useAuthStore } from './stores/authStore'
@@ -51,6 +52,7 @@ function AppRoutes() {
       <Route path="/login" element={<PublicRoute><LoginPage /></PublicRoute>} />
       <Route path="/" element={<ProtectedRoute><AppShell /></ProtectedRoute>}>
         <Route index element={<DashboardPage />} />
+        <Route path="docker" element={<DockerPage />} />
         <Route path="files/*" element={<FilesPage />} />
         <Route path="terminal" element={<TerminalPage />} />
       </Route>

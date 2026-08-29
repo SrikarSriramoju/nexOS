@@ -81,6 +81,16 @@ public class GlobalExceptionHandler {
                 .body(ApiError.of(HttpStatus.BAD_REQUEST.value(), "Bad Request", message, request.getRequestURI()));
     }
 
+    @ExceptionHandler(com.nexos.docker.DockerException.class)
+    public ResponseEntity<ApiError> handleDocker(com.nexos.docker.DockerException ex, HttpServletRequest request) {
+        // Log the full cause server-side, return a sanitized message to the client
+        // (never leak internal Docker socket paths, container internals, etc.)
+        log.error("Docker operation failed on {} {}: {}", request.getMethod(), request.getRequestURI(), ex.getMessage(), ex);
+        return ResponseEntity
+                .status(HttpStatus.BAD_GATEWAY)
+                .body(ApiError.of(HttpStatus.BAD_GATEWAY.value(), "Bad Gateway", "Docker operation failed", request.getRequestURI()));
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiError> handleGeneric(Exception ex, HttpServletRequest request) {
         log.error("Unhandled exception on {} {}: {} ({})",

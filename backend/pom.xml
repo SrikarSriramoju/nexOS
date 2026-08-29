@@ -48,6 +48,14 @@
             <artifactId>sqlite-jdbc</artifactId>
             <scope>runtime</scope>
         </dependency>
+
+        <!-- Docker Engine client (talks to /var/run/docker.sock over HTTP/Unix socket) -->
+        <!-- docker-java-core 3.3.5 bundles UnixSocket transport internally -->
+        <dependency>
+            <groupId>com.github.docker-java</groupId>
+            <artifactId>docker-java-core</artifactId>
+            <version>3.3.5</version>
+        </dependency>
         <dependency>
             <groupId>io.jsonwebtoken</groupId>
             <artifactId>jjwt-api</artifactId>
