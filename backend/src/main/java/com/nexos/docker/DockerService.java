@@ -16,16 +16,15 @@ import java.util.Optional;
 public class DockerService {
 
     private final DockerOperations ops;
-    private volatile boolean available;
 
     public DockerService(DockerOperations ops) {
         this.ops = ops;
-        this.available = ops.ping();
     }
 
-    /** True if Docker Engine was reachable on startup. */
+    /** True if Docker Engine is currently reachable. Re-checks on each call so the
+     *  available status is accurate even if group membership changes at runtime. */
     public boolean isAvailable() {
-        return available;
+        return ops.ping();
     }
 
     public List<ContainerDto> listContainers(boolean all) {

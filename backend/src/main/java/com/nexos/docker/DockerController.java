@@ -37,7 +37,7 @@ public class DockerController {
         }
         return Map.of(
                 "available", false,
-                "message", "Docker is not available. Ensure Docker is running and the nexos user has access to /var/run/docker.sock."
+                "message", "Docker is not available. Ensure Docker is running and your user has access to /var/run/docker.sock (add user to the docker group)."
         );
     }
 
@@ -53,7 +53,7 @@ public class DockerController {
                     .body(Map.of(
                             "error", "Docker is not available",
                             "available", false,
-                            "message", "Ensure Docker is running and the nexos user is in the docker group."
+                            "message", "Ensure Docker is running and your user is in the docker group."
                     ));
         }
         List<ContainerDto> containers = dockerService.listContainers(all);
@@ -121,7 +121,7 @@ public class DockerController {
                 .body(Map.of(
                         "error", "Docker is not available",
                         "available", "false",
-                        "message", "Ensure Docker is running and the nexos user is in the docker group."
+                        "message", "Ensure Docker is running and your user is in the docker group."
                 ));
     }
 }

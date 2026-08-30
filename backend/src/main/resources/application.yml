@@ -21,7 +21,7 @@ spring:
   application:
     name: nexos-backend
   datasource:
-    url: jdbc:sqlite:nexos.db?journal_mode=WAL
+    url: jdbc:sqlite:/DATA/nexos.db?journal_mode=WAL
     driver-class-name: org.sqlite.JDBC
   jpa:
     hibernate:

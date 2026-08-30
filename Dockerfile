@@ -24,20 +24,20 @@ RUN ./mvnw -B -ntp -DskipTests package
 FROM eclipse-temurin:25-jre
 WORKDIR /app
 
-# Install the unprivileged "nexos" user — the Spring Boot process MUST
-# never run as root. Per security architecture doc 4 §1.
-RUN groupadd -g 1000 nexos && \
-    useradd -m -u 1000 -g nexos -s /bin/bash nexos
-
-# Create /DATA directory owned by nexos
-RUN mkdir -p /DATA && chown -R nexos:nexos /DATA
-
+# Copy jar
 COPY --from=backend-build /app/backend/target/*.jar /app/nexos.jar
-RUN chown nexos:nexos /app/nexos.jar
 
-USER nexos
+# Create /DATA directory owned by the host user (pass UID/GID at build time)
+RUN mkdir -p /DATA && chown -R ${UID:-1000}:${GID:-1000} /DATA
+
+# Install the entrypoint — it must run as root to set up the docker group.
+# The entrypoint itself exec's the CMD as the non-root app user.
+COPY backend/scripts/docker-entrypoint.sh /docker-entrypoint.sh
+RUN chmod +x /docker-entrypoint.sh
+ENTRYPOINT ["/docker-entrypoint.sh"]
 EXPOSE 8080
 ENV NEXOS_FILESYSTEM_ROOT=/DATA \
     NEXOS_JWT_SECRET=changeme-in-prod-use-64-char-random-secret-here
 
-ENTRYPOINT ["java", "-jar", "/app/nexos.jar"]
+# CMD is passed to the entrypoint as $@ and exec'd
+CMD ["java", "-jar", "/app/nexos.jar"]

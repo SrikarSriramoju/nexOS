@@ -50,11 +50,26 @@
         </dependency>
 
         <!-- Docker Engine client (talks to /var/run/docker.sock over HTTP/Unix socket) -->
-        <!-- docker-java-core 3.3.5 bundles UnixSocket transport internally -->
         <dependency>
             <groupId>com.github.docker-java</groupId>
             <artifactId>docker-java-core</artifactId>
             <version>3.3.5</version>
+        </dependency>
+        <dependency>
+            <groupId>com.github.docker-java</groupId>
+            <artifactId>docker-java-transport-httpclient5</artifactId>
+            <version>3.3.5</version>
+        </dependency>
+        <!-- Transitive deps for httpclient5 transport that aren't being pulled in -->
+        <dependency>
+            <groupId>org.apache.httpcomponents.client5</groupId>
+            <artifactId>httpclient5</artifactId>
+            <version>5.2.1</version>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.httpcomponents.core5</groupId>
+            <artifactId>httpcore5</artifactId>
+            <version>5.2.3</version>
         </dependency>
         <dependency>
             <groupId>io.jsonwebtoken</groupId>

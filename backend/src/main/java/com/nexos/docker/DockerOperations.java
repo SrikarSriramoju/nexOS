@@ -61,6 +61,7 @@ class DockerClientOperations implements DockerOperations {
             docker.listContainersCmd().withShowAll(false).exec();
             return true;
         } catch (Exception e) {
+            log.warn("Docker ping failed: {}", e.getMessage());
             return false;
         }
     }
