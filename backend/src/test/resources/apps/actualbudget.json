@@ -1,0 +1,19 @@
+{
+  "id": "actualbudget",
+  "docker": {
+    "image": "actualbudget/actual-server",
+    "tag": "24.11.0"
+  },
+  "ports": [
+    { "container": 5006, "protocol": "tcp", "suggestedHost": 5006 }
+  ],
+  "volumes": [
+    { "name": "data", "containerPath": "/data", "suggestedHostPath": "AppData/actualbudget/data" }
+  ],
+  "env": [],
+  "requirements": {
+    "architectures": ["amd64", "arm64"],
+    "minRamMb": 128
+  },
+  "privileged": false
+}

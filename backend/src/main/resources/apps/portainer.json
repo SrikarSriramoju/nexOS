@@ -1,0 +1,20 @@
+{
+  "id": "portainer",
+  "docker": {
+    "image": "portainer/portainer-ce",
+    "tag": "2.21.4"
+  },
+  "ports": [
+    { "container": 9000, "protocol": "tcp", "suggestedHost": 9000 },
+    { "container": 9443, "protocol": "tcp", "suggestedHost": 9443 }
+  ],
+  "volumes": [
+    { "name": "data", "containerPath": "/data", "suggestedHostPath": "AppData/portainer/data" }
+  ],
+  "env": [],
+  "requirements": {
+    "architectures": ["amd64", "arm64"],
+    "minRamMb": 256
+  },
+  "privileged": false
+}

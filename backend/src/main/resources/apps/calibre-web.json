@@ -1,0 +1,23 @@
+{
+  "id": "calibre-web",
+  "docker": {
+    "image": "linuxserver/calibre-web",
+    "tag": "version-0.6.22"
+  },
+  "ports": [
+    { "container": 8083, "protocol": "tcp", "suggestedHost": 8083 }
+  ],
+  "volumes": [
+    { "name": "books", "containerPath": "/books", "suggestedHostPath": "Books" },
+    { "name": "config", "containerPath": "/config", "suggestedHostPath": "AppData/calibre-web/config" }
+  ],
+  "env": [
+    { "key": "PUID", "default": "1000", "editable": true },
+    { "key": "PGID", "default": "1000", "editable": true }
+  ],
+  "requirements": {
+    "architectures": ["amd64", "arm64"],
+    "minRamMb": 256
+  },
+  "privileged": false
+}

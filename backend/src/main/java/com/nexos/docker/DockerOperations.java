@@ -1,13 +1,8 @@
 package com.nexos.docker;
 
-import com.github.dockerjava.api.DockerClient;
 import com.github.dockerjava.api.model.Container;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 
 /**
  * Thin adapter that wraps the docker-java fluent API with simple method calls.
@@ -19,7 +14,7 @@ import java.util.concurrent.TimeUnit;
  * Implementations should swallow all exceptions from the underlying client and
  * rethrow as a single {@link DockerException}.
  */
-interface DockerOperations {
+public interface DockerOperations {
     /** True if the engine is reachable. */
     boolean ping();
 
@@ -41,85 +36,21 @@ interface DockerOperations {
      * @return concatenated log output
      */
     String getContainerLogs(String id, int tail);
-}
 
-/** Default implementation backed by docker-java. */
-@Component
-class DockerClientOperations implements DockerOperations {
+    /**
+     * Pulls an image from the registry. Throws DockerException on failure.
+     * @param imageWithTag e.g. "jellyfin/jellyfin:10.10.3"
+     */
+    void pullImage(String imageWithTag);
 
-    private static final Logger log = LoggerFactory.getLogger(DockerClientOperations.class);
+    /**
+     * Creates a container from a spec. Throws DockerException on failure.
+     * @return the created container ID
+     */
+    String createContainer(ContainerSpec spec);
 
-    private final DockerClient docker;
-
-    DockerClientOperations(DockerClient docker) {
-        this.docker = docker;
-    }
-
-    @Override
-    public boolean ping() {
-        try {
-            docker.listContainersCmd().withShowAll(false).exec();
-            return true;
-        } catch (Exception e) {
-            log.warn("Docker ping failed: {}", e.getMessage());
-            return false;
-        }
-    }
-
-    @Override
-    public List<Container> listContainers(boolean all) {
-        try {
-            return docker.listContainersCmd().withShowAll(all).exec();
-        } catch (Exception e) {
-            throw new DockerException("Failed to list containers", e);
-        }
-    }
-
-    @Override
-    public void startContainer(String id) {
-        try {
-            docker.startContainerCmd(id).exec();
-            log.info("Container started: {}", id);
-        } catch (Exception e) {
-            throw new DockerException("Failed to start container " + id, e);
-        }
-    }
-
-    @Override
-    public void stopContainer(String id, int timeoutSeconds) {
-        try {
-            docker.stopContainerCmd(id).withTimeout(timeoutSeconds).exec();
-            log.info("Container stopped: {}", id);
-        } catch (Exception e) {
-            throw new DockerException("Failed to stop container " + id, e);
-        }
-    }
-
-    @Override
-    public void restartContainer(String id) {
-        try {
-            docker.restartContainerCmd(id).withTimeout(10).exec();
-            log.info("Container restarted: {}", id);
-        } catch (Exception e) {
-            throw new DockerException("Failed to restart container " + id, e);
-        }
-    }
-
-    @Override
-    public String getContainerLogs(String id, int tail) {
-        try {
-            StringBuilderLogFrameCallback callback = new StringBuilderLogFrameCallback();
-            docker.logContainerCmd(id)
-                    .withStdOut(true)
-                    .withStdErr(true)
-                    .withTail(tail)
-                    .withTimestamps(false)
-                    .withFollowStream(false)
-                    .exec(callback)
-                    .awaitCompletion(30, TimeUnit.SECONDS);
-            return callback.toString();
-        } catch (Exception e) {
-            throw new DockerException("Failed to fetch logs for container " + id, e);
-        }
-    }
+    /**
+     * Removes a container. If {@code force} is true, also stops it first.
+     */
+    void removeContainer(String id, boolean force);
 }

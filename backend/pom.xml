@@ -95,6 +95,12 @@
             <version>${hibernate-community-dialects.version}</version>
         </dependency>
 
+        <!-- Jackson JSR-310 for java.time.Instant serialization -->
+        <dependency>
+            <groupId>com.fasterxml.jackson.datatype</groupId>
+            <artifactId>jackson-datatype-jsr310</artifactId>
+        </dependency>
+
         <!-- Argon2id via password4j (BCrypt as fallback) -->
         <dependency>
             <groupId>com.password4j</groupId>

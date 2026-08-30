@@ -1,0 +1,23 @@
+{
+  "id": "jellyfin",
+  "docker": {
+    "image": "jellyfin/jellyfin",
+    "tag": "10.10.3"
+  },
+  "ports": [
+    { "container": 8096, "protocol": "tcp", "suggestedHost": 8096 }
+  ],
+  "volumes": [
+    { "name": "config", "containerPath": "/config", "suggestedHostPath": "AppData/jellyfin/config" },
+    { "name": "cache", "containerPath": "/cache", "suggestedHostPath": "AppData/jellyfin/cache" },
+    { "name": "media", "containerPath": "/media", "suggestedHostPath": "Media" }
+  ],
+  "env": [
+    { "key": "JELLYFIN_PublishedServerUrl", "default": "", "editable": true }
+  ],
+  "requirements": {
+    "architectures": ["amd64", "arm64"],
+    "minRamMb": 512
+  },
+  "privileged": false
+}

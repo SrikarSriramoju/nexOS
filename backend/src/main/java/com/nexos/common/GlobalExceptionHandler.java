@@ -91,6 +91,22 @@ public class GlobalExceptionHandler {
                 .body(ApiError.of(HttpStatus.BAD_GATEWAY.value(), "Bad Gateway", "Docker operation failed", request.getRequestURI()));
     }
 
+    @ExceptionHandler(com.nexos.apps.AppNotFoundException.class)
+    public ResponseEntity<ApiError> handleAppNotFound(com.nexos.apps.AppNotFoundException ex, HttpServletRequest request) {
+        return ResponseEntity
+                .status(HttpStatus.NOT_FOUND)
+                .body(ApiError.of(HttpStatus.NOT_FOUND.value(), "Not Found", ex.getMessage(), request.getRequestURI()));
+    }
+
+    @ExceptionHandler(com.nexos.apps.InstallFailedException.class)
+    public ResponseEntity<ApiError> handleInstallFailed(com.nexos.apps.InstallFailedException ex, HttpServletRequest request) {
+        // Log the full cause server-side
+        log.error("App installation failed on {} {}: {}", request.getMethod(), request.getRequestURI(), ex.getMessage(), ex);
+        return ResponseEntity
+                .status(HttpStatus.INTERNAL_SERVER_ERROR)
+                .body(ApiError.of(HttpStatus.INTERNAL_SERVER_ERROR.value(), "Installation Failed", ex.getMessage(), request.getRequestURI()));
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiError> handleGeneric(Exception ex, HttpServletRequest request) {
         log.error("Unhandled exception on {} {}: {} ({})",

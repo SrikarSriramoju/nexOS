@@ -1,0 +1,28 @@
+{
+  "id": "pihole",
+  "docker": {
+    "image": "pihole/pihole",
+    "tag": "2024.11.0"
+  },
+  "ports": [
+    { "container": 53, "protocol": "tcp", "suggestedHost": 53 },
+    { "container": 53, "protocol": "udp", "suggestedHost": 53 },
+    { "container": 67, "protocol": "udp", "suggestedHost": 67 },
+    { "container": 80, "protocol": "tcp", "suggestedHost": 8080 },
+    { "container": 443, "protocol": "tcp", "suggestedHost": 8443 }
+  ],
+  "volumes": [
+    { "name": "etc-pihole", "containerPath": "/etc/pihole", "suggestedHostPath": "AppData/pihole/etc-pihole" },
+    { "name": "etc-dnsmasq.d", "containerPath": "/etc/dnsmasq.d", "suggestedHostPath": "AppData/pihole/etc-dnsmasq.d" }
+  ],
+  "env": [
+    { "key": "WEBPASSWORD", "default": "", "editable": true },
+    { "key": "DNSMASQ_LISTENING", "default": "local", "editable": false },
+    { "key": "FTLCONF_LOCAL_IPV4", "default": "127.0.0.1", "editable": true }
+  ],
+  "requirements": {
+    "architectures": ["amd64", "arm64"],
+    "minRamMb": 256
+  },
+  "privileged": false
+}

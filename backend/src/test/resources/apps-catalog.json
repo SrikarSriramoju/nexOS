@@ -1,0 +1,82 @@
+[
+  {
+    "id": "nginx",
+    "name": "Nginx",
+    "description": "Lightweight web server, reverse proxy, and load balancer",
+    "category": "Networking",
+    "icon": "https://upload.wikimedia.org/wikipedia/commons/thumb/c/c5/Nginx_logo.svg/200px-Nginx_logo.svg.png",
+    "version": "1.27.3",
+    "author": "Nginx, Inc.",
+    "website": "https://nginx.org"
+  },
+  {
+    "id": "jellyfin",
+    "name": "Jellyfin",
+    "description": "Free, open-source media server for movies, TV shows, music, and books",
+    "category": "Media",
+    "icon": "https://jellyfin.org/images/icon-transparent.svg",
+    "version": "10.10.3",
+    "author": "Jellyfin Project",
+    "website": "https://jellyfin.org"
+  },
+  {
+    "id": "pihole",
+    "name": "Pi-hole",
+    "description": "Network-wide ad blocking and DNS sinkhole",
+    "category": "Networking",
+    "icon": "https://pi-hole.net/wp-content/uploads/2022/06/Logo_Pi-hole.png",
+    "version": "5.18",
+    "author": "Pi-hole Contributors",
+    "website": "https://pi-hole.net"
+  },
+  {
+    "id": "portainer",
+    "name": "Portainer",
+    "description": "Web-based container management UI",
+    "category": "Dev Tools",
+    "icon": "https://www.portainer.io/hs-fs/hubfs/portiere-logo.png",
+    "version": "2.21.4",
+    "author": "Portainer.io",
+    "website": "https://www.portainer.io"
+  },
+  {
+    "id": "calibre-web",
+    "name": "Calibre-Web",
+    "description": "Web UI for your Calibre e-book library",
+    "category": "Media",
+    "icon": "https://github.com/janeczku/calibre-web/raw/master/static/assets/img/logo.svg",
+    "version": "0.6.22",
+    "author": "janeczku",
+    "website": "https://github.com/janeczku/calibre-web"
+  },
+  {
+    "id": "whoogle",
+    "name": "Whoogle",
+    "description": "Self-hosted, ad-free, privacy-respecting Google search proxy",
+    "category": "Networking",
+    "icon": "https://raw.githubusercontent.com/benbusby/whoogle-search/main/docs/logo.png",
+    "version": "0.8.4",
+    "author": "benbusby",
+    "website": "https://github.com/benbusby/whoogle-search"
+  },
+  {
+    "id": "actualbudget",
+    "name": "Actual",
+    "description": "Personal finance and budgeting app with sync",
+    "category": "Productivity",
+    "icon": "https://actualbudget.org/icon.svg",
+    "version": "24.11.0",
+    "author": "Actual Budget",
+    "website": "https://actualbudget.org"
+  },
+  {
+    "id": "gotify",
+    "name": "Gotify",
+    "description": "Self-hosted push notification server",
+    "category": "Networking",
+    "icon": "https://gotify.net/img/logo.png",
+    "version": "2.4.0",
+    "author": "gotify",
+    "website": "https://gotify.net"
+  }
+]

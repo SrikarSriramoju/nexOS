@@ -1,0 +1,22 @@
+{
+  "id": "gotify",
+  "docker": {
+    "image": "gotify/server",
+    "tag": "2.4.0"
+  },
+  "ports": [
+    { "container": 80, "protocol": "tcp", "suggestedHost": 8088 }
+  ],
+  "volumes": [
+    { "name": "data", "containerPath": "/app/data", "suggestedHostPath": "AppData/gotify/data" }
+  ],
+  "env": [
+    { "key": "GOTIFY_SERVER__PORT", "default": "80", "editable": false },
+    { "key": "GOTIFY_STORAGE__UPLOADEDFILES__PATH", "default": "/app/data/images", "editable": false }
+  ],
+  "requirements": {
+    "architectures": ["amd64", "arm64"],
+    "minRamMb": 64
+  },
+  "privileged": false
+}

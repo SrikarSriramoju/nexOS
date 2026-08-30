@@ -1,0 +1,22 @@
+{
+  "id": "whoogle",
+  "docker": {
+    "image": "benbusby/whoogle-search",
+    "tag": "0.8.4"
+  },
+  "ports": [
+    { "container": 5000, "protocol": "tcp", "suggestedHost": 5000 }
+  ],
+  "volumes": [
+    { "name": "config", "containerPath": "/whoogle", "suggestedHostPath": "AppData/whoogle/config" }
+  ],
+  "env": [
+    { "key": "OPP_MINIMUM_SCORE", "default": "0.0", "editable": true },
+    { "key": "AUTO_COMPLETE", "default": "1", "editable": true }
+  ],
+  "requirements": {
+    "architectures": ["amd64", "arm64"],
+    "minRamMb": 128
+  },
+  "privileged": false
+}

@@ -1,0 +1,25 @@
+{
+  "id": "nginx",
+  "docker": {
+    "image": "nginx",
+    "tag": "1.27.3-alpine"
+  },
+  "ports": [
+    { "container": 80, "protocol": "tcp", "suggestedHost": 80 },
+    { "container": 443, "protocol": "tcp", "suggestedHost": 443 }
+  ],
+  "volumes": [
+    { "name": "html", "containerPath": "/usr/share/nginx/html", "suggestedHostPath": "AppData/nginx/html" },
+    { "name": "config", "containerPath": "/etc/nginx/conf.d", "suggestedHostPath": "AppData/nginx/conf.d" },
+    { "name": "logs", "containerPath": "/var/log/nginx", "suggestedHostPath": "AppData/nginx/logs" }
+  ],
+  "env": [
+    { "key": "NGINX_HOST", "default": "localhost", "editable": true },
+    { "key": "NGINX_PORT", "default": "80", "editable": true }
+  ],
+  "requirements": {
+    "architectures": ["amd64", "arm64"],
+    "minRamMb": 64
+  },
+  "privileged": false
+}

@@ -3,6 +3,9 @@ nexos:
     root: /DATA
   metrics:
     interval-ms: 1000
+  registry:
+    url: ${NEXOS_REGISTRY_URL:}
+    cache-ttl: 1h
   jwt:
     access-token-ttl-minutes: 15
     refresh-token-ttl-days: 30

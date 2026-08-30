@@ -7,6 +7,8 @@ import { DashboardPage } from './features/dashboard/DashboardPage'
 import { DockerPage } from './features/docker/DockerPage'
 import { FilesPage } from './features/files/FilesPage'
 import { TerminalPage } from './features/terminal/TerminalPage'
+import { AppStorePage } from './features/apps/AppStorePage'
+import { InstalledAppsPage } from './features/apps/InstalledAppsPage'
 import { useAuthStore } from './stores/authStore'
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
@@ -52,6 +54,8 @@ function AppRoutes() {
       <Route path="/login" element={<PublicRoute><LoginPage /></PublicRoute>} />
       <Route path="/" element={<ProtectedRoute><AppShell /></ProtectedRoute>}>
         <Route index element={<DashboardPage />} />
+        <Route path="apps" element={<AppStorePage />} />
+        <Route path="apps/installed" element={<InstalledAppsPage />} />
         <Route path="docker" element={<DockerPage />} />
         <Route path="files/*" element={<FilesPage />} />
         <Route path="terminal" element={<TerminalPage />} />
