@@ -90,7 +90,7 @@
         </dependency>
         <!-- Hibernate 7 no longer bundles community dialects; SQLite lives here -->
         <dependency>
-            <groupId>org.hibernate</groupId>
+            <groupId>org.hibernate.orm</groupId>
             <artifactId>hibernate-community-dialects</artifactId>
             <version>${hibernate-community-dialects.version}</version>
         </dependency>
