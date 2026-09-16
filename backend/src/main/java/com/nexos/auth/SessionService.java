@@ -17,9 +17,6 @@ public class SessionService {
     @Transactional
     public SessionResult createSession(User user, String userAgent, String ipAddress) {
         String refreshToken = jwtService.generateRefreshToken(user);
-        // Argon2id hash for verification, SHA-256 hash for cookie lookup.
-        // The Argon2id hash contains ',' and '$' which are invalid in a
-        // Set-Cookie value (RFC 6265), so we never put it in the cookie.
         String refreshTokenHash = passwordEncoder.encode(refreshToken);
         String refreshTokenLookup = passwordEncoder.sha256Hex(refreshToken);
 
@@ -27,7 +24,7 @@ public class SessionService {
                 .user(user)
                 .refreshTokenHash(refreshTokenHash)
                 .refreshTokenLookup(refreshTokenLookup)
-                .expiresAt(Instant.now().plusSeconds(jwtService.getAccessTokenTtlSeconds() * 24 * 30))
+                .expiresAt(Instant.now().plusSeconds(jwtService.getRefreshTokenTtlSeconds()))
                 .userAgent(userAgent)
                 .ipAddress(ipAddress)
                 .build();
@@ -36,18 +33,18 @@ public class SessionService {
         return new SessionResult(saved, refreshToken);
     }
 
-    /** Returned by createSession so the controller can put the plain token in the cookie. */
     public record SessionResult(Session session, String refreshToken) {}
 
+    public record RefreshResult(String accessToken, String refreshToken) {}
+
     @Transactional
-    public Optional<String> refreshAccessToken(String refreshToken, String userAgent, String ipAddress) {
+    public Optional<RefreshResult> refreshAccessToken(String refreshToken, String userAgent, String ipAddress) {
         if (refreshToken == null) return Optional.empty();
-        // The cookie carries the plain refresh token. We look up the session
-        // by SHA-256 lookup key (cookie-safe: no commas, no '$') and then
-        // verify the plain token against the Argon2id hash for security.
+
         String lookup = passwordEncoder.sha256Hex(refreshToken);
         var sessionOpt = sessionRepository.findByRefreshTokenLookup(lookup);
         if (sessionOpt.isEmpty()) return Optional.empty();
+
         Session session = sessionOpt.get();
         if (!passwordEncoder.matches(refreshToken, session.getRefreshTokenHash())) {
             return Optional.empty();
@@ -56,7 +53,26 @@ public class SessionService {
             sessionRepository.delete(session);
             return Optional.empty();
         }
-        return Optional.of(jwtService.generateAccessToken(session.getUser()));
+
+        User user = session.getUser();
+        String newRefreshToken = jwtService.generateRefreshToken(user);
+        String newLookup = passwordEncoder.sha256Hex(newRefreshToken);
+        String newHash = passwordEncoder.encode(newRefreshToken);
+
+        session.setRevokedAt(Instant.now());
+        sessionRepository.save(session);
+
+        Session replacement = Session.builder()
+                .user(user)
+                .refreshTokenHash(newHash)
+                .refreshTokenLookup(newLookup)
+                .expiresAt(Instant.now().plusSeconds(jwtService.getRefreshTokenTtlSeconds()))
+                .userAgent(userAgent != null ? userAgent : session.getUserAgent())
+                .ipAddress(ipAddress != null ? ipAddress : session.getIpAddress())
+                .build();
+        sessionRepository.save(replacement);
+
+        return Optional.of(new RefreshResult(jwtService.generateAccessToken(user), newRefreshToken));
     }
 
     @Transactional
