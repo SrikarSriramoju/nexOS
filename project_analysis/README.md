@@ -1,79 +1,142 @@
-# NexOS — Task Breakdown & Execution Plan
+# NexOS — Resumed Development Hub
 
-This directory breaks the `project-analysis.md` findings into **independent, sequenced workstreams**. Each task file is self-contained and includes the sections below so work can be picked up in any order (respecting the dependency graph).
+This directory is the **recovery and implementation-planning layer** for NexOS.
 
-**Every task file contains:**
-- 🎯 **Goal** — what "done" looks like
-- 🔍 **Root cause** — the verified, code-level reason the feature is broken/missing
-- 🐛 **Bugs** — concrete defects with file:line references
-- ⚙️ **Efficient workflow** — ordered implementation steps (backend → frontend → verify)
-- ✅ **Checklist** — verification gates
-- 🧭 **Routings checklist** — exact API + frontend routes involved
-- 🔒 **Security** — threat considerations and required controls (per architecture doc 07)
-- ⚠️ **Errors** — expected error responses and failure handling
+It was created after development was paused so the existing repository could be analyzed and the unfinished work could be organized into a safe continuation path.
 
----
+## What belongs here
 
-## Task index (dependency-aware)
+This directory answers:
 
-| # | Task | Priority | Difficulty | Est. time | Depends on |
-|---|------|----------|------------|-----------|------------|
-| [01](task-01-files-upload-download.md) | Fix File Manager (upload/download/contract) | 🔴 High | Beginner | 2–4 h | — |
-| [02](task-02-system-storage-network-settings-pages.md) | Enable System/Storage/Network/Settings pages | 🟠 Med | Intermediate | 8–16 h | 05 (storage) |
-| [03](task-03-web-terminal.md) | Web Terminal (xterm.js + WS + PTY) | 🔴 High | Advanced | 16–24 h | 04 (agent) |
-| [04](task-04-nexos-agent.md) | nexos-agent privileged bridge (Unix socket) | 🔴 High | Advanced | 12–20 h | — |
-| [05](task-05-file-service-hardening-audit.md) | FileService security hardening + audit log | 🟠 Med | Intermediate | 4–8 h | 01 |
-| [06](task-06-rate-limiting.md) | Expand rate limiting to sensitive endpoints | 🟢 Low | Beginner | 4–6 h | — |
-| [07](task-07-auth-session-cookie-fixes.md) | Auth/session/cookie fixes (login on HTTP, rotation) | 🟠 Med | Intermediate | 6–10 h | — |
-| [08](task-08-docker-socket-security.md) | Docker socket / rootless hardening (deploy) | 🟢 Low | Intermediate | 2–4 h | — |
+- What was already built?
+- What is broken?
+- What is incomplete?
+- Where did the previous implementation stop?
+- What should be done next from the current codebase?
+- How should each unfinished workstream be implemented and verified?
 
----
+It does **not** replace the architecture documentation.
 
-## Suggested execution order
+The architecture and UI/UX contracts live under `../architectures/`.
+
+See [`../DOCUMENTATION.md`](../DOCUMENTATION.md) for the complete documentation hierarchy.
+
+## Start Here
+
+### 1. Current phase and resumed roadmap
+
+[`Complete_Phases_and_Summerized.md`](./Complete_Phases_and_Summerized.md)
+
+This is the primary document for **resumed development sequencing**. It starts from the repository's actual interrupted state rather than pretending the project is empty.
+
+### 2. Repository audit
+
+[`project-analysis.md`](./project-analysis.md)
+
+This contains the detailed recovery analysis: implemented features, missing features, bugs, security findings, performance observations, and evidence from the source tree.
+
+### 3. Task index
+
+The task files below turn the audit findings into independent implementation workstreams.
+
+| Task | Workstream | Depends on |
+|---|---|---|
+| `task-01-files-upload-download.md` | File Manager contract and reliability | — |
+| `task-02-system-storage-network-settings-pages.md` | System / Storage / Network / Settings UI and APIs | 05 recommended |
+| `task-03-web-terminal.md` | Web Terminal, xterm.js, WebSocket, PTY | 04 |
+| `task-04-nexos-agent.md` | Privileged Linux bridge | — |
+| `task-05-file-service-hardening-audit.md` | File security hardening and audit trail | 01 recommended |
+| `task-06-rate-limiting.md` | Rate limiting expansion | — |
+| `task-07-auth-session-cookie-fixes.md` | Auth/session/cookie correctness | — |
+| `task-08-docker-socket-security.md` | Docker socket/rootless deployment hardening | — |
+
+## Important: Phase Naming
+
+There are two independent phase systems in this repository.
+
+### Original product roadmap
+
+The original product architecture in `../architectures/README.md` describes the intended feature progression:
+
+1. Auth + Dashboard
+2. Docker management
+3. App Store
+4. File Manager
+5. Storage
+6. Web Terminal
+7. Network
+8. Security hardening
+9. AI ops
+
+These numbers describe the **original design history and product progression**.
+
+### Resumed development roadmap
+
+`Complete_Phases_and_Summerized.md` starts at **resumed Phase 0** because the repository already contains significant work from the original roadmap.
+
+Resumed phases are therefore **continuation milestones**, not replacements for the original architecture history.
+
+Never compare `resumed Phase 5` directly to `original Phase 5` as though they were the same stage.
+
+## Suggested Reading for an AI Coding Agent
+
+Before writing code:
 
 ```text
-Wave 1  (make the app usable again)
-  01 → Fix Files            ─ 2–4 h
-  07 → Fix auth/cookies     ─ 6–10 h   (login may already be broken over plain HTTP)
-
-Wave 2  (foundation for system features)
-  05 → Harden FileService   ─ 4–8 h
-  06 → Rate limiting        ─ 4–6 h
-  04 → nexos-agent          ─ 12–20 h  (needed before 02-storage-ops & 03-terminal)
-
-Wave 3  (new feature surface)
-  02 → System/Storage/Network/Settings pages  ─ 8–16 h
-  03 → Web Terminal                           ─ 16–24 h
-
-Wave 4  (ops hardening)
-  08 → Docker socket / rootless              ─ 2–4 h
+DOCUMENTATION.md
+      ↓
+project_analysis/Complete_Phases_and_Summerized.md
+      ↓
+relevant task-*.md
+      ↓
+relevant architectures/*.md
+      ↓
+actual source + tests
+      ↓
+implementation
+      ↓
+verification
+      ↓
+update current-state documentation
 ```
 
-**Critical path estimate:** ~2–3 weeks part-time as documented in `project-analysis.md`.
+### Why both architecture and task documents are required
 
----
+The task files describe **what is currently wrong and how to fix it**.
 
-## Cross-cutting facts (verified against the current tree)
+The architecture files describe **what the final system is supposed to look like and what constraints must not be violated**.
 
-- **Stack:** Spring Boot 4.1.1 / Java 25 · React 19 + Tailwind + TanStack Query + xterm 5.3 · SQLite (WAL) at `/DATA/nexos.db` · docker-java over `/var/run/docker.sock`.
-- **Two-tier privilege model (doc 04):** Spring Boot runs unprivileged (`nexos`); root ops go through a `nexos-agent` binary over Unix socket `/run/nexos-agent.sock`. **The agent does not exist yet** — required by tasks 03 and 04.
-- **Auth model (doc 07):** short-lived JWT access token (15 min, in-memory) + httpOnly refresh cookie. Roles: `Admin` / `Operator` / `Viewer`. Server-side RBAC via Spring Security.
-- **Uncommitted work in tree:** `backend/src/main/java/com/nexos/files/**`, `backend/src/main/java/com/nexos/system/**`, `backend/src/main/java/com/nexos/security/SecurityConfig.java`, `frontend/src/features/files/**`, `frontend/src/shared/api/files.ts`. `git` is on `main` @ `ada673b` (Phase 3). Commit Wave 1 work as a Phase 4 milestone.
-- **Dev runs over plain HTTP** (Vite :5173 → Spring :8080). `setSecure(true)` cookies will be dropped by the browser → **auth breaks locally**. See task 07.
+For example, a task may ask for a storage endpoint, while architecture 04 determines whether that endpoint is allowed to perform the operation directly or must go through `nexos-agent`.
 
-### Current API surface (implemented today)
+## Task Execution Rules
 
-| Group | Endpoints |
-|-------|-----------|
-| Auth | `POST /api/auth/login` `POST /api/auth/refresh` `POST /api/auth/logout` `GET /api/auth/me` |
-| Setup | `GET/POST /api/setup/**` (first-run admin) |
-| Docker | `GET /api/docker/status` `GET /api/docker/containers` `POST .../{id}/start|stop|restart` `GET .../{id}/logs` |
-| Apps | `GET /api/apps` `GET /api/apps/{id}` `GET /api/apps/installed` `POST /api/apps/install` `POST /api/apps/{id}/uninstall` |
-| Files | `GET /api/files` `POST /api/files/folder` `POST /api/files/upload` `GET /api/files/download` `POST /api/files/move` `DELETE /api/files` `GET /api/files/stats` |
-| System | `GET /api/system/info` `GET /api/system/stats` |
-| Public | `/`, `/index.html`, `/assets/**`, `/manifest.json`, `/robots.txt`, `/health`, `/actuator/**`, `/ws/**` |
+1. Do not trust a task checklist blindly; verify the current source tree.
+2. Do not rewrite completed modules merely to match an older architecture snippet if the current implementation already satisfies the same architectural contract.
+3. Do not mark a phase complete without relevant tests/builds and required manual or integration verification.
+4. Security constraints in `../architectures/07-security-architecture.md` take precedence over convenience.
+5. Root-capable operations must remain behind the narrow `nexos-agent` boundary defined by architecture 04.
+6. Update this documentation when implementation status materially changes.
 
-### Missing (targets for tasks 02/03/04)
-- Routes `/system` `/storage` `/network` `/settings` (frontend `App.tsx` has none; Sidebar hardcodes them `disabled: true`).
-- `com.nexos.terminal` package (empty). WebSocket handler, ticket system, PTY wiring all absent.
-- `nexos-agent` binary + Java `AgentClient`. Agent endpoints `/v1/mount` `/v1/unmount` `/v1/pool/create` `/v1/system/reboot` `/v1/system/shutdown` `/v1/network/interface` `/v1/package/install` `/v1/service/restart` `/v1/terminal/open` (doc 04 §4).
+## Current Task Waves
+
+The task dependency map suggests this order:
+
+```text
+Wave 1: Usability recovery
+  Task 01  File Manager
+  Task 07  Auth/session
+
+Wave 2: Foundations
+  Task 05  File hardening
+  Task 06  Rate limiting
+  Task 04  nexos-agent
+
+Wave 3: Feature surface
+  Task 02  System/Storage/Network/Settings
+  Task 03  Web Terminal
+
+Wave 4: Deployment hardening
+  Task 08  Docker socket / rootless
+```
+
+The exact **current** phase remains the authority of `Complete_Phases_and_Summerized.md`, not this task-wave diagram.
