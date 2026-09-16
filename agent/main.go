@@ -1,10 +1,10 @@
 package main
 
 import (
-	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"os"
@@ -46,12 +46,11 @@ func main() {
 	socketPath := defaultSocketPath
 	if len(os.Args) == 3 && os.Args[1] == "--socket" {
 		socketPath = os.Args[2]
-	}
-	if len(os.Args) != 1 && len(os.Args) != 3 {
+	} else if len(os.Args) != 1 {
 		logger.Error("invalid arguments", "usage", "nexos-agent [--socket PATH]")
 		os.Exit(2)
 	}
-	if filepath.Base(socketPath) == "." || socketPath == "" {
+	if socketPath == "" || filepath.Base(socketPath) == "." {
 		logger.Error("invalid socket path")
 		os.Exit(2)
 	}
@@ -71,8 +70,8 @@ func main() {
 		_ = os.Remove(socketPath)
 	}()
 
-	// Phase 1 development socket policy. Production ownership/mode is installed
-	// by the systemd/tmpfiles packaging in a later phase.
+	// Phase 1 development socket policy. Production ownership/group setup
+	// belongs to the later systemd packaging phase.
 	if err := os.Chmod(socketPath, 0660); err != nil {
 		logger.Error("set socket permissions", "error", err)
 		os.Exit(1)
@@ -105,11 +104,16 @@ func handleConnection(conn net.Conn) {
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
 
-	decoder := json.NewDecoder(ioLimitReader{r: conn, n: maxRequestBytes})
+	payload, err := io.ReadAll(io.LimitReader(conn, maxRequestBytes+1))
 	encoder := json.NewEncoder(conn)
+	if err != nil || len(payload) > maxRequestBytes {
+		writeResponse(encoder, Response{OK: false, Version: protocolVersion, Error: "invalid request"})
+		slog.Error("request read failed", "error", err)
+		return
+	}
 
 	var req Request
-	if err := decoder.Decode(&req); err != nil {
+	if err := json.Unmarshal(payload, &req); err != nil {
 		writeResponse(encoder, Response{OK: false, Version: protocolVersion, Error: "invalid request"})
 		slog.Error("request decode failed", "error", err)
 		return
@@ -143,25 +147,4 @@ func writeResponse(encoder *json.Encoder, response Response) {
 	}
 }
 
-// ioLimitReader prevents a peer from making the JSON decoder consume an
-// unbounded request. It deliberately has no dependency beyond the standard lib.
-type ioLimitReader struct {
-	r net.Conn
-	n int64
-}
-
-func (r ioLimitReader) Read(p []byte) (int, error) {
-	if r.n <= 0 {
-		return 0, fmt.Errorf("request too large")
-	}
-	if int64(len(p)) > r.n {
-		p = p[:r.n]
-	}
-	n, err := r.r.Read(p)
-	r.n -= int64(n)
-	return n, err
-}
-
-// Keep bufio referenced so the next protocol phase can replace the bounded
-// decoder with a framed stream without changing the package surface.
-var _ = bufio.ErrInvalidUnreadByte
+var _ = fmt.Sprintf
