@@ -134,7 +134,7 @@ Therefore:
 
 ## 4. Current Verified Development State
 
-Development was resumed from the interrupted repository state and the first three resumed milestones have now been completed and verified.
+Development was resumed from the interrupted repository state and the first four resumed milestones have now been completed and verified.
 
 ### Resumed Phase 0 — Baseline Stabilization — VERIFIED
 
@@ -166,7 +166,7 @@ Authentication/session behavior was implemented and manually verified:
 - `Secure` is conditional so local HTTP development works while HTTPS deployment can use secure cookies
 - refresh endpoint returns a new access token
 - refresh sessions are rotated and old sessions are revoked
-- `/api/auth/me` returns `200 OK` after authentication/refresh
+- `/api/auth/me` returns `200 OK`
 - browser reload restores the authenticated session through the refresh cookie
 - logout returns the browser to `/login` and invalidates the refresh session
 - password-change request returned `200 OK`
@@ -175,14 +175,57 @@ Authentication/session behavior was implemented and manually verified:
 
 The expected `401 Unauthorized` from `/api/auth/refresh` when no valid refresh session exists is not treated as an authentication failure of the application; it is the correct response for an anonymous/no-session state.
 
-### Verification baseline after Phase 2
+### Resumed Phase 3 — File Security Hardening and Audit Foundation — VERIFIED
+
+The file-management layer was hardened against the main filesystem risks identified during recovery and given an audit foundation.
+
+**Completed implementation**
+
+- `PathSandbox` performs lexical and real-path validation, including validation of the nearest existing ancestor for new paths.
+- filesystem operations revalidate paths before performing the operation to mitigate symlink/path substitution attacks.
+- hidden filesystem names are blocked consistently for protected file operations and hidden files are excluded from directory listings.
+- path-navigation components `.` and `..` retain traversal-error precedence instead of being misclassified as hidden files.
+- risky executable/script extensions are blocked by default, including `exe`, `dll`, `bat`, `cmd`, `sh`, `bash`, `py`, `pl`, `rb`, `msi`, `scr`, `pif`, `com`, `vbs`, `ps1`, `so`, `dylib`, and `app`.
+- an optional extension allow-list can be configured through `NEXOS_ALLOWED_EXTENSIONS`.
+- upload size is configurable and defaults to 100 MB.
+- Spring multipart request limits are aligned with the filesystem upload limit.
+- oversized multipart uploads are returned as HTTP `413 Payload Too Large`.
+- append-only JSONL audit logging records filesystem mutation/download events with timestamp, user, action, target, result, source IP, and optional metadata.
+- audit storage is protected with owner-only POSIX permissions where supported, and audit-write failures do not break the primary filesystem operation.
+- authenticated user/source-IP context is propagated into the file-service audit layer.
+
+**Verification completed**
+
+- backend clean test: **128 tests, 0 failures, 0 errors, 0 skipped**
+- frontend lint: passed
+- frontend production build: passed
+- symlink/path traversal tests: passed
+- hidden-file security tests: passed
+- blocked-extension tests: passed
+- allow-list tests: passed
+- maximum-upload-size tests: passed
+- audit event/JSONL/permission tests: passed
+- manual normal file upload: passed
+- manual hidden-file/folder operation: rejected with `400 Bad Request`
+- manual oversized upload: rejected with `413 Payload Too Large`
+- backend runtime startup: passed
+- SQLite connection and JPA initialization: passed
+- Hibernate automatically detected `SQLiteDialect` after removing the invalid explicit dialect configuration
+- Spring Boot/Tomcat started successfully on port 8080
+
+The Hibernate startup issue encountered during Phase 3 verification was caused by the explicit `org.hibernate.community.dialects.SQLiteDialect` configuration. Removing that explicit dialect allowed Hibernate 7 to determine the SQLite dialect automatically. The SQLite JDBC connection itself was working correctly.
+
+**Primary task:** `task-05-file-service-hardening-audit.md`
+
+### Verification baseline after Phase 3
 
 ```text
 Resumed Phase 0   VERIFIED
 Resumed Phase 1   VERIFIED
 Resumed Phase 2   VERIFIED
+Resumed Phase 3   VERIFIED
 
-Next: Resumed Phase 3 — File Security Hardening and Audit Foundation
+Next: Resumed Phase 4 — System / Storage / Network / Settings UI
 ```
 
 The detailed evidence and phase status are maintained in `project_analysis/Complete_Phases_and_Summerized.md`.
@@ -203,7 +246,6 @@ The repository had reached the App Store stage before work was paused. The recov
 
 The recovery analysis also identifies unfinished or risky areas, including:
 
-- file-service security/audit hardening
 - System / Storage / Network / Settings UI
 - privileged `nexos-agent`
 - Web Terminal
