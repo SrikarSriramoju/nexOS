@@ -111,34 +111,55 @@ The final navigation fix normalizes frontend folder paths as backend-relative pa
 
 ### Resumed Phase 3 — File Security Hardening and Audit Foundation
 
-**Status: PLANNED**
+**Status: VERIFIED**
 
 **Goal:** Strengthen file operations against traversal/symlink attacks, unsafe uploads, resource abuse, and missing audit records.
 
-**Scope**
+**Completed implementation**
 
-- symlink/path handling
-- hidden-file policy
-- blocked executable extensions / optional allow-list
-- upload-size limits
-- structured audit events
-- authenticated user propagation
+- `PathSandbox` performs lexical and real-path validation, including validation of the nearest existing ancestor for new paths.
+- filesystem operations revalidate paths before performing the operation to mitigate symlink/path substitution attacks.
+- hidden filesystem names are blocked consistently for protected file operations and hidden files are excluded from directory listings.
+- path-navigation components `.` and `..` retain traversal-error precedence instead of being misclassified as hidden files.
+- risky executable/script extensions are blocked by default, including `exe`, `dll`, `bat`, `cmd`, `sh`, `bash`, `py`, `pl`, `rb`, `msi`, `scr`, `pif`, `com`, `vbs`, `ps1`, `so`, `dylib`, and `app`.
+- an optional extension allow-list can be configured through `NEXOS_ALLOWED_EXTENSIONS`.
+- upload size is configurable and defaults to 100 MB.
+- Spring multipart request limits are aligned with the filesystem upload limit.
+- oversized multipart uploads are returned as HTTP `413 Payload Too Large`.
+- append-only JSONL audit logging records filesystem mutation/download events with timestamp, user, action, target, result, source IP, and optional metadata.
+- audit storage is protected with owner-only POSIX permissions where supported, and audit-write failures do not break the primary filesystem operation.
+- authenticated user/source-IP context is propagated into the file-service audit layer.
+
+**Verification evidence**
+
+- backend `./mvnw clean test`: **128 tests, 0 failures, 0 errors, 0 skipped**
+- backend `./mvnw -q test`: passed
+- frontend lint: passed
+- frontend production build: passed
+- symlink/path traversal tests: passed
+- hidden-file security tests: passed
+- blocked-extension tests: passed
+- allow-list tests: passed
+- maximum-upload-size tests: passed
+- audit event/JSONL/permission tests: passed
+- manual normal file upload: passed
+- manual hidden-file/folder operation: rejected with `400 Bad Request`
+- manual oversized upload: rejected with `413 Payload Too Large`
+- backend runtime startup: passed
+- SQLite connection and JPA initialization: passed
+- Hibernate automatically detected `SQLiteDialect` after removing the invalid explicit dialect configuration
+- Spring Boot/Tomcat started successfully on port 8080
+- graceful shutdown completed successfully during manual testing
+
+**Startup fix during Phase 3**
+
+The backend initially failed to start because `application.yml` explicitly configured `org.hibernate.community.dialects.SQLiteDialect`, which could not be resolved at runtime. The explicit dialect configuration was removed, allowing Hibernate 7 to detect the SQLite dialect automatically. SQLite JDBC connectivity was already functioning correctly.
 
 **Primary task:** `task-05-file-service-hardening-audit.md`
 
-**Completion criteria**
-
-- [ ] Symlink escape tests pass.
-- [ ] Hidden-file behavior is consistent.
-- [ ] Risky extensions are controlled.
-- [ ] Maximum upload size is enforced.
-- [ ] File mutations produce audit entries.
-- [ ] User/action/target/time are recorded.
-- [ ] Existing file-manager behavior does not regress.
-
 ### Resumed Phase 4 — System, Storage, Network, and Settings UI
 
-**Status: PLANNED**
+**Status: PLANNED — NEXT**
 
 **Goal:** Turn the disabled management pages into real, authenticated screens while keeping privileged writes out of Spring Boot.
 
@@ -213,9 +234,9 @@ Phase 1  File Manager                  VERIFIED
    ↓
 Phase 2  Auth/session                  VERIFIED
    ↓
-Phase 3  File hardening + audit        PLANNED  ← NEXT
+Phase 3  File hardening + audit        VERIFIED
    ↓
-Phase 4  System/Storage/Network/Settings
+Phase 4  System/Storage/Network/Settings  NEXT
    ↓
 Phase 5  nexos-agent
    ↓
@@ -241,8 +262,8 @@ Phase 12 AI ops assistant
 | Phase 0 | Repository baseline | VERIFIED |
 | Phase 1 | `task-01-files-upload-download.md` | VERIFIED |
 | Phase 2 | `task-07-auth-session-cookie-fixes.md` | VERIFIED |
-| Phase 3 | `task-05-file-service-hardening-audit.md` | PLANNED |
-| Phase 4 | `task-02-system-storage-network-settings-pages.md` | PLANNED |
+| Phase 3 | `task-05-file-service-hardening-audit.md` | VERIFIED |
+| Phase 4 | `task-02-system-storage-network-settings-pages.md` | PLANNED — NEXT |
 | Phase 5 | `task-04-nexos-agent.md` | PLANNED |
 | Phase 6 | `task-03-web-terminal.md` | PLANNED |
 | Phase 7 | `task-02` + `task-04` + architecture docs | PLANNED |
@@ -265,7 +286,9 @@ Do not mark a phase `VERIFIED` simply because files were created.
 
 ## 8. Current Resume Point
 
-**Resumed Phase 3 — File Security Hardening and Audit Foundation** is now the next development phase.
+**Resumed Phase 4 — System, Storage, Network, and Settings UI** is now the next development phase.
+
+Phase 3 is complete and verified. No Phase 4 implementation should be assumed to exist until it is verified against the repository.
 
 ## 9. Decision Rule for Future Agents
 
