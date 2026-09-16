@@ -1,7 +1,5 @@
 package com.nexos.files.dto;
 
-import com.fasterxml.jackson.annotation.JsonFormat;
-
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -17,7 +15,6 @@ public record FileInfo(
         String relativePath,
         boolean isDirectory,
         long size,
-        @JsonFormat(shape = JsonFormat.Shape.NUMBER, pattern = "yyyy-MM-dd'T'HH:mm:ss.SSS")
         java.time.Instant lastModified,
         String extension
 ) {
