@@ -10,8 +10,7 @@ export interface LoginResponse {
 
 export const authApi = {
   login: async (username: string, password: string): Promise<LoginResponse> => {
-    const resp = await apiClient.post<LoginResponse>('/api/auth/login', { username, password })
-    return resp
+    return apiClient.post<LoginResponse>('/api/auth/login', { username, password })
   },
 
   refresh: async (): Promise<string> => {
@@ -25,5 +24,13 @@ export const authApi = {
 
   me: async (): Promise<User> => {
     return apiClient.get<User>('/api/auth/me')
+  },
+
+  meWithToken: async (accessToken: string): Promise<User> => {
+    return apiClient.getWithToken<User>('/api/auth/me', accessToken)
+  },
+
+  changePassword: async (currentPassword: string, newPassword: string): Promise<void> => {
+    await apiClient.post('/api/auth/change-password', { currentPassword, newPassword })
   },
 }
