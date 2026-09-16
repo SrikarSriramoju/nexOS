@@ -8,11 +8,13 @@ function formatBytes(bytes: number): string {
   const k = 1024
   const sizes = ['B', 'KB', 'MB', 'GB', 'TB']
   const i = Math.floor(Math.log(bytes) / Math.log(k))
-  return `${(bytes / Math.pow(k, i)).toFixed(1)} ${sizes[i]}`
+  return `${(bytes / Math.pow(bytes, i)).toFixed(1)} ${sizes[i]}`
 }
 
 function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString(undefined, {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return '—'
+  return date.toLocaleDateString(undefined, {
     year: 'numeric', month: 'short', day: 'numeric',
   })
 }
@@ -83,10 +85,10 @@ export function FilesPage() {
 
   const handleCreateFolder = useCallback(async () => {
     const name = folderName.trim()
-    if (!name) return
+    if (!name || createFolderMutation.isPending) return
     const target = path === '/' ? '' : path
     const folderPath = target ? `${target}/${name}` : name
-    createFolderMutation.mutate(folderPath, { onSuccess: () => setFolderName('') })
+    await createFolderMutation.mutateAsync(folderPath).then(() => setFolderName('')).catch(() => undefined)
   }, [folderName, path, createFolderMutation])
 
   const handleDelete = useCallback(() => {
@@ -112,8 +114,16 @@ export function FilesPage() {
     )
   }, [renaming, renameValue, renameMutation])
 
-  const handleDownload = useCallback((filePath: string) => {
-    window.open(filesApi.download(filePath), '_self')
+  const handleDownload = useCallback(async (filePath: string) => {
+    const blob = await filesApi.download(filePath)
+    const url = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = filePath.split('/').pop() || 'download'
+    document.body.appendChild(anchor)
+    anchor.click()
+    anchor.remove()
+    URL.revokeObjectURL(url)
   }, [])
 
   const directories = files?.filter((f) => f.isDirectory) ?? []
