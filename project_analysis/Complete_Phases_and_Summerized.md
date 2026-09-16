@@ -1,838 +1,501 @@
-1. Main aim of NexOS
-
-  NexOS is intended to be a lightweight, self-hosted Linux server management platform: CasaOS-style, browser-based, usable on low-power hardware such as a Raspberry Pi, with React frontend +
-  Spring Boot backend. Its core purpose is to manage:
-
-  - System dashboard and live metrics
-  - Docker containers and app installation
-  - Sandboxed file management under /DATA
-  - Storage and network administration
-  - Browser terminal
-  - Security-hardened privileged operations through a narrow nexos-agent
-  - Later: backups, observability, reverse proxy, update system, and AI ops assistant
-
-  Primary reference: architectures/README.md:1.
-
-  The architecture’s intended build order is:
-
-  1. Auth + dashboard shell
-  2. Docker container management
-  3. App Store + installer
-  4. File manager
-  5. Storage management through privileged agent
-  6. Web terminal
-  7. Network management
-  8. Security hardening
-  9. AI ops assistant
-
-  Reference: architectures/README.md:71.
-
-  ---
-
-  2. Current project state
-
-  Implemented or mostly implemented
-
-  ┌──────────────────┬────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
-  │       Area       │                                                                           Current status                                                                           │
-  ├──────────────────┼────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
-  │ Backend stack    │ Spring Boot 4.1.1, Java 25, SQLite, JPA, Spring Security, docker-java. See backend/pom.xml:6.                                                                      │
-  ├──────────────────┼────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
-  │ Frontend stack   │ React 19, Vite 8, TypeScript 6, Tailwind, TanStack Query, Zustand, xterm dependency installed. See frontend/package.json:12.                                       │
-  ├──────────────────┼────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
-  │ Auth/setup       │ Login, setup flow, JWT access token, refresh cookie, sessions, Argon2 password hashing exist.                                                                      │
-  ├──────────────────┼────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
-  │ Dashboard        │ Polling /api/system/info and /api/system/stats; system metrics visible. See frontend/src/features/dashboard/DashboardPage.tsx:86.                                  │
-  ├──────────────────┼────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
-  │ Docker           │ Raw Docker status/list/start/stop/restart/logs implemented. See backend/src/main/java/com/nexos/docker/DockerController.java:30.                                   │
-  ├──────────────────┼────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
-  │ App Store        │ Catalog, install, installed apps, uninstall endpoints exist. See backend/src/main/java/com/nexos/apps/AppStoreController.java:37.                                  │
-  ├──────────────────┼────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
-  │ File manager     │ New backend FileController, FileService, DTOs, tests, and frontend integration are present as uncommitted work. See                                                │
-  │                  │ backend/src/main/java/com/nexos/files/FileController.java:36 and frontend/src/features/files/FilesPage.tsx:20.                                                     │
-  ├──────────────────┼────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
-  │ Path sandbox     │ PathSandbox exists and is used for file operations. See backend/src/main/java/com/nexos/files/PathSandbox.java:21.                                                 │
-  ├──────────────────┼────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
-  │ Static frontend  │ Vite builds into backend/src/main/resources/static.                                                                                                                │
-  │ build            │                                                                                                                                                                    │
-  └──────────────────┴────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
-
-  Verified during this review
-
-  - Backend tests passed with ./mvnw -q test.
-  - Frontend build passed with npm run build.
-  - Running the frontend build generated a new static asset in backend/src/main/resources/static/assets/.
-
-  Important current gaps
-
-  ┌───────────────────────────────────────────────────┬───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
-  │                        Gap                        │                                                             Evidence                                                              │
-  ├───────────────────────────────────────────────────┼───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
-  │ System, Storage, Network, Settings pages are      │ frontend/src/app/layout/Sidebar.tsx:23                                                                                            │
-  │ disabled in sidebar                               │                                                                                                                                   │
-  ├───────────────────────────────────────────────────┼───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
-  │ Routes only exist for dashboard, apps, docker,    │ frontend/src/App.tsx:55                                                                                                           │
-  │ files, terminal                                   │                                                                                                                                   │
-  ├───────────────────────────────────────────────────┼───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
-  │ Terminal page is only a placeholder               │ frontend/src/features/terminal/TerminalPage.tsx:3                                                                                 │
-  ├───────────────────────────────────────────────────┼───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
-  │ No nexos-agent exists yet                         │ Architecture requires it for root operations: architectures/04-linux-bridge-architecture.md:70                                    │
-  ├───────────────────────────────────────────────────┼───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
-  │ No terminal backend package / ticket / WebSocket  │ Terminal architecture requires ticketed WS + agent PTY: architectures/06-web-terminal-architecture.md:54                          │
-  │ PTY flow yet                                      │                                                                                                                                   │
-  ├───────────────────────────────────────────────────┼───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
-  │ Security is incomplete for production/public      │ Pre-launch hardening checklist is still mostly future work: architectures/07-security-architecture.md:155                         │
-  │ exposure                                          │                                                                                                                                   │
-  ├───────────────────────────────────────────────────┼───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
-  │ No .github/workflows CI found                     │ Dashboard says CI done, but repository check found no workflow files.                                                             │
-  ├───────────────────────────────────────────────────┼───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
-  │ Auth cookie logic likely still breaks plain HTTP  │ AuthController sets Secure cookie unconditionally at backend/src/main/java/com/nexos/auth/AuthController.java:39.                 │
-  │ dev                                               │                                                                                                                                   │
-  ├───────────────────────────────────────────────────┼───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
-  │ Refresh token rotation not implemented            │ SessionService.refreshAccessToken() returns new access token but keeps refresh token/session valid at                             │
-  │                                                   │ backend/src/main/java/com/nexos/auth/SessionService.java:43.                                                                      │
-  └───────────────────────────────────────────────────┴───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
-
-  ---
-
-  Phase-wise development roadmap from current state
-
-  Phase 0 — Stabilize and freeze current baseline
-
-  Aim
+# NexOS — Resumed Development Roadmap
 
-  Establish a trustworthy baseline before starting new feature work. This phase confirms what actually works, separates completed work from uncommitted work, and prevents building later
-  phases on unstable assumptions.
+> **This is the authoritative roadmap for continuing development from the interrupted repository state.**
+>
+> It is intentionally separate from the original architecture roadmap in `../architectures/`.
 
-  Status before starting
+## 1. Purpose
 
-  Current branch is main with many uncommitted changes:
+NexOS is a lightweight, self-hosted Linux server management platform: a browser-based control plane for managing a Linux server, including low-power hardware such as a Raspberry Pi.
 
-  - Modified security/config/static frontend files
-  - New files feature backend/frontend files
-  - New project_analysis/
-  - Generated SQLite database at backend/src/main/resources/nexos.db
-  - Static build asset changes
+The product is intended to provide:
 
-  Tests/build currently pass, but the working tree is not clean.
+- system dashboard and live metrics
+- Docker container management
+- CasaOS-style application catalog and installation
+- sandboxed file management under `/DATA`
+- storage and network administration
+- secure browser terminal
+- security-hardened privileged operations through `nexos-agent`
+- later: monitoring history, backups, notifications, reverse proxy management, self-updates, and an AI operations assistant
 
-  Requirements to check
+For the product/design architecture, use `../architectures/`.
+For the documentation hierarchy itself, use `../DOCUMENTATION.md`.
 
-  - Decide whether current file manager work is intended to become the next commit.
-  - Decide whether backend/src/main/resources/nexos.db should be committed or ignored.
-  - Decide whether generated static assets should be committed after each frontend build.
-  - Add or confirm .gitignore rules for local databases/build artifacts if needed.
+## 2. How This Roadmap Relates to the Architecture Roadmap
 
-  Planning
+The architecture documents describe the **original planned product progression**. The repository was developed through several of those stages before work was paused.
 
-  1. Run full backend tests.
-  2. Run frontend build.
-  3. Review git status.
-  4. Remove accidental artifacts if any.
-  5. Commit a stable milestone, probably: Phase 4 start / File Manager baseline.
-  6. Create a clean branch or continue from clean main.
+The architecture build order is:
 
-  Outcome checklist
+1. Auth + Dashboard shell
+2. Docker container management
+3. App Store + installer
+4. File manager
+5. Storage management
+6. Web terminal
+7. Network management
+8. Security hardening
+9. AI ops assistant
 
-  - [ ] Backend tests pass.
-  - [ ] Frontend build passes.
-  - [ ] Working tree reviewed.
-  - [ ] Accidental local DB/build artifacts removed or intentionally committed.
-  - [ ] Current feature state committed.
-  - [ ] Clear label: current app is approximately Phase 3 complete + Phase 4 file manager in progress.
+This file does **not** renumber or rewrite that history.
 
-  ---
+Instead, the resumed roadmap below begins with a new **Resumed Phase 0** that stabilizes the existing repository and then continues from the observed state.
 
-  Phase 1 — File Manager completion and contract stabilization
+### Phase naming rule
 
-  Aim
+```text
+Original architecture phases
+        ≠
+Resumed development phases
+```
 
-  Make the sandboxed /DATA file manager fully reliable: list, upload, download, create folder, rename/move, delete, and storage stats.
+For example, `Resumed Phase 5 — nexos-agent` is not the same thing as `Original architecture phase 5 — Storage management`.
 
-  This satisfies the architecture’s Phase 4 / File Manager target from architectures/README.md:78.
+## 3. Repository State at the Time Development Was Paused
 
-  Status before starting
+The recovery analysis found substantial existing implementation, including:
 
-  File backend and frontend now exist and tests pass, but this area is new and uncommitted. The current implementation already uses:
+- Spring Boot backend with Java 25
+- React frontend with Vite, TypeScript, Tailwind, TanStack Query and Zustand
+- authentication/setup/session infrastructure
+- dashboard and system metrics
+- Docker container management
+- App Store catalog and installer
+- `/DATA` file-manager backend/frontend work
+- `PathSandbox`
+- frontend static build integration into Spring Boot
 
-  - FileController
-  - FileService
-  - PathSandbox
-  - filesApi
-  - React Query mutations in FilesPage
+The recovery analysis also identified unfinished or risky areas:
 
-  Requirements to check
+- File Manager contract/reliability
+- auth cookie and refresh-token correctness
+- file-service security hardening and audit logging
+- System / Storage / Network / Settings pages
+- privileged `nexos-agent`
+- Web Terminal
+- broader Docker/deployment hardening
+- production security checklist
 
-  - All file paths must stay inside configured root: nexos.filesystem.root.
-  - Frontend and backend request shapes must match exactly.
-  - Upload must support current directory.
-  - Download must preserve file name.
-  - Delete must require confirmation.
-  - Directory traversal must return safe errors.
-  - File operations must not expose host paths.
+See [`project-analysis.md`](./project-analysis.md) for the detailed audit and evidence.
 
-  Planning
+## 4. Resumed Development Phases
 
-  1. Verify filesApi method signatures against FileController.
-  2. Manually test:
-     - Upload at root and nested directory
-     - Download
-     - Rename
-     - Delete file
-     - Recursive delete folder
-     - Create folder
-  3. Confirm PathSandbox rejects:
-     - ../
-     - absolute paths
-     - symlink escapes
-  4. Add/extend integration tests if missing.
-  5. Ensure frontend does not use raw fetch for file operations.
+### Resumed Phase 0 — Baseline Stabilization
 
-  Outcome checklist
+**Goal:** Establish a trustworthy baseline before modifying feature behavior.
 
-  - [ ] Upload works in current folder.
-  - [ ] Download works with original filename/content.
-  - [ ] Create folder works.
-  - [ ] Rename/move works.
-  - [ ] Delete works with confirmation.
-  - [ ] Recursive delete works only when requested.
-  - [ ] File list refreshes after mutations.
-  - [ ] No raw fetch duplication in FilesPage.
-  - [ ] FileServiceTest and PathSandboxTest pass.
-  - [ ] No internal filesystem paths leak in API errors.
+**Why it exists:** Development resumed from a repository containing a mixture of committed application work, generated artifacts, and unfinished feature work. The first step is to establish exactly what is part of the baseline.
 
-  ---
+**Required actions**
 
-  Phase 2 — Auth/session correctness and dev login reliability
+1. Run the full backend test suite.
+2. Run the frontend production build.
+3. Review `git status` and `git diff`.
+4. Separate intentional application source from generated/local artifacts.
+5. Decide repository policy for:
+   - local SQLite database files
+   - generated frontend assets
+   - IDE/editor files
+   - local environment files
+6. Commit the intended baseline as a named milestone.
+7. Start subsequent work from a clean repository state.
 
-  Aim
+**Completion criteria**
 
-  Fix the auth/session model so it works in local HTTP development while preserving HTTPS security in production.
+- [ ] Backend tests pass.
+- [ ] Frontend build passes.
+- [ ] Working tree has been reviewed.
+- [ ] Generated/local artifacts are intentionally tracked or ignored.
+- [ ] Existing feature work is committed intentionally.
+- [ ] The repository has a clearly identified resumed-development starting point.
 
-  This supports the security architecture requirement for JWT access tokens + httpOnly refresh cookies from architectures/07-security-architecture.md:67.
+**Expected outcome:** the repository can be handed to a new coding agent without ambiguity about whether a file is unfinished work or an accidental local artifact.
 
-  Status before starting
+---
 
-  Auth exists, but:
+### Resumed Phase 1 — File Manager Completion
 
-  - Refresh cookie is always Secure.
-  - On plain HTTP dev, browser can drop the cookie.
-  - Refresh token rotation is not implemented.
-  - Password-change/session-invalidation flow is incomplete.
-  - Frontend apiClient does not automatically refresh on 401, despite architecture expecting that behavior.
+**Goal:** Make the `/DATA` file manager reliable end-to-end.
 
-  Requirements to check
+**Scope**
 
-  - Dev: http://localhost:5173 → http://localhost:8080 login must work.
-  - Prod: HTTPS must keep Secure, httpOnly, SameSite=Strict.
-  - Access token remains in memory only.
-  - Refresh token remains cookie-only.
-  - Refresh token must rotate on use.
-  - Logout must clear cookie in both HTTP and HTTPS contexts.
+- list
+- upload
+- download
+- create folder
+- rename/move
+- delete
+- storage statistics
+- frontend/backend contract consistency
 
-  Planning
+**Dependencies:** none.
 
-  1. Change login/logout cookie Secure flag to depend on request security or trusted proxy headers.
-  2. Add refresh token rotation:
-     - Old token consumed/revoked.
-     - New refresh token cookie issued.
-  3. Add frontend 401 retry once via /api/auth/refresh.
-  4. Add password change flow later through Settings.
-  5. Add tests for HTTP and HTTPS cookie behavior.
+**Primary task:** [`task-01-files-upload-download.md`](./task-01-files-upload-download.md)
 
-  Outcome checklist
+**Completion criteria**
 
-  - [ ] Local HTTP login persists session.
-  - [ ] HTTPS cookie has Secure.
-  - [ ] HTTP dev cookie omits Secure.
-  - [ ] Refresh rotates token.
-  - [ ] Reusing old refresh token fails.
-  - [ ] Logout clears cookie.
-  - [ ] GET /api/auth/me works after login.
-  - [ ] Frontend retries once on 401, then logs out on refresh failure.
-  - [ ] Auth tests pass.
+- [ ] Upload works in the current directory.
+- [ ] Download preserves filename/content.
+- [ ] Create folder works.
+- [ ] Rename/move works.
+- [ ] Delete supports confirmation and recursive directory deletion where intended.
+- [ ] File list refreshes after mutations.
+- [ ] Frontend uses the shared file API rather than duplicated raw requests.
+- [ ] File API shapes match the Spring Boot controller exactly.
+- [ ] File service tests pass.
 
-  ---
+---
 
-  Phase 3 — File service hardening and audit foundation
-
-  Aim
+### Resumed Phase 2 — Auth and Session Correctness
 
-  Turn file management from “works” into “safe enough for a server admin tool” by adding audit logging, stricter path/symlink behavior, upload limits, and consistent hidden-file handling.
+**Goal:** Make authentication reliable in local HTTP development and secure in HTTPS deployment.
 
-  This supports architecture security requirements: sandboxing and audit logging from architectures/07-security-architecture.md:108 and architectures/07-security-architecture.md:141.
+**Scope**
 
-  Status before starting
-
-  PathSandbox exists. FileService logs via SLF4J, but no structured audit log exists yet. Hidden files are filtered during listing but not necessarily consistently across
-  download/delete/rename.
-
-  Requirements to check
-
-  - Audit log design:
-    - DB table, append-only file, or both?
-  - Which operations must be audited:
-    - Upload
-    - Download
-    - Delete
-    - Rename
-    - Folder create
-  - Hidden file policy:
-    - Block all dotfiles?
-    - Allow Admin override?
-  - Upload limits:
-    - Max size
-    - Blocked executable extensions
-    - Optional future antivirus hook
+- secure refresh-cookie behavior by environment/connection security
+- refresh-token rotation
+- old refresh-token invalidation
+- frontend one-time 401 refresh/retry
+- logout cookie clearing
+- session invalidation groundwork for later Settings/password changes
 
-  Planning
+**Primary task:** [`task-07-auth-session-cookie-fixes.md`](./task-07-auth-session-cookie-fixes.md)
 
-  1. Add AuditLogEntry entity/service or append-only JSON audit file.
-  2. Pass authenticated user identity into file service operations.
-  3. Harden symlink checks.
-  4. Add hidden-file guard for all file operations.
-  5. Add upload size and blocked extension validation.
-  6. Add tests for each hardening rule.
+**Completion criteria**
 
-  Outcome checklist
+- [ ] Local HTTP login works.
+- [ ] HTTPS production cookie keeps `Secure`.
+- [ ] Refresh token rotates.
+- [ ] Reusing an old refresh token fails.
+- [ ] Logout clears the cookie.
+- [ ] `/api/auth/me` works after refresh.
+- [ ] Frontend retries a failed request at most once through refresh.
+- [ ] Auth tests pass.
 
-  - [ ] Audit service exists.
-  - [ ] File mutations write audit events.
-  - [ ] File delete is always audited.
-  - [ ] Hidden files are consistently blocked or explicitly allowed by policy.
-  - [ ] Symlink escape tests pass.
-  - [ ] Upload size limit enforced.
-  - [ ] Risky extensions blocked or controlled by config.
-  - [ ] API errors remain generic and safe.
-  - [ ] Existing file manager UI still works.
+---
 
-  ---
-
-  Phase 4 — Enable System, Storage, Network, and Settings pages
-
-  Aim
-
-  Turn the disabled sidebar items into real pages and provide the minimum non-privileged system management UI.
-
-  This advances the UI screen inventory from architectures/01-frontend-ui-design.md:69.
-
-  Status before starting
-
-  - Sidebar has System, Storage, Network, Settings disabled.
-  - App.tsx has no routes for those pages.
-  - Backend has basic system info/stats.
-  - No storage/network/settings controllers yet, except basic file storage stats.
-
-  Requirements to check
-
-  - Which roles can access each page:
-    - Viewer can view dashboard/system/storage/network?
-    - Operator can manage apps/files?
-    - Admin can change settings?
-  - What settings are needed first:
-    - Profile/password
-    - Data root
-    - Theme
-    - Backup config later
-  - Network page initially read-only or writable?
-  - Storage page initially read-only or agent-powered?
-
-  Planning
-
-  1. Add frontend routes:
-     - /system
-     - /storage
-     - /network
-     - /settings
-  2. Add page components under frontend/src/features.
-  3. Add API methods for:
-     - System info/stats
-     - File/storage stats
-     - Network interfaces
-     - Current user/settings
-  4. Add backend endpoints:
-     - /api/system/storage
-     - /api/system/network/interfaces
-     - /api/settings/user
-  5. Add server-side @PreAuthorize / RBAC checks.
-  6. Enable sidebar items.
-
-  Outcome checklist
-
-  - [ ] /system page renders hostname, OS, kernel, uptime, CPU/RAM/storage.
-  - [ ] /storage page renders /DATA usage and links to file browser.
-  - [ ] /network page renders interface list and RX/TX stats.
-  - [ ] /settings page renders current user/profile.
-  - [ ] Sidebar items enabled.
-  - [ ] Routes do not redirect to dashboard.
-  - [ ] Server-side RBAC exists for new endpoints.
-  - [ ] Viewer cannot access write/admin settings.
-  - [ ] Frontend handles 403.
-  - [ ] Backend and frontend builds pass.
-
-  ---
-
-  Phase 5 — Build the privileged nexos-agent
-
-  Aim
-
-  Implement the root-capable local agent required for storage, terminal, network changes, system reboot/shutdown, package/service operations, and future safe AI actions.
-
-  This is the key security boundary in architectures/04-linux-bridge-architecture.md:7.
-
-  Status before starting
-
-  No agent exists. Spring Boot currently cannot safely perform privileged operations. Architecture explicitly says Spring Boot must not run as root and must not have unrestricted shell
-  access.
-
-  Requirements to check
-
-  - Choose language: Go or Rust.
-  - Confirm target platform:
-    - Linux x86_64
-    - Linux arm64 / Raspberry Pi
-  - Decide agent API format:
-    - HTTP-like JSON over Unix socket
-    - gRPC over Unix socket
-  - Decide audit path and log format.
-  - Define allowed operations for v1.
-
-  Planning
-
-  1. Create agent/ directory.
-  2. Implement Unix socket listener only.
-  3. Add /v1/ping.
-  4. Add strict request validation.
-  5. Implement minimal v1 operations:
-     - terminal open/close
-     - mount/unmount
-     - reboot/shutdown
-     - service restart allow-list
-     - package install allow-list
-  6. Add systemd service.
-  7. Add socket permissions:
-     - /run/nexos-agent.sock
-     - 0660
-     - root:nexos-agent-clients
-  8. Add Java AgentClient.
-  9. Add tests for agent validation and Java client behavior.
-
-  Outcome checklist
-
-  - [ ] agent/ module exists.
-  - [ ] Agent binds Unix socket only.
-  - [ ] Agent refuses TCP mode.
-  - [ ] /v1/ping works.
-  - [ ] Socket permission is 0660.
-  - [ ] Spring Boot can call AgentClient.ping().
-  - [ ] No exec(anyString) pattern exists.
-  - [ ] All shell-outs use fixed argv arrays.
-  - [ ] Operations are allow-listed.
-  - [ ] Agent logs user/action/result/timestamp.
-  - [ ] systemd service file exists.
-  - [ ] Agent can be installed and started on boot.
-
-  ---
-
-  Phase 6 — Web terminal with xterm.js, WebSocket ticketing, and PTY
-
-  Aim
-
-  Deliver a real browser terminal safely: xterm.js frontend, ticket-authenticated WebSocket backend, real PTY from nexos-agent, non-root shell by default.
-
-  This implements architectures/06-web-terminal-architecture.md:5.
-
-  Status before starting
-
-  Terminal frontend is a placeholder. Backend has no terminal controller, WebSocket handler, ticket system, or PTY service. Agent must exist first.
-
-  Requirements to check
-
-  - Admin-only or Admin + Operator?
-  - Shell user:
-    - nexos-shell
-    - backend nexos
-    - root only as explicit future opt-in
-  - Session recording:
-    - on by default?
-    - output only or input+output?
-  - Limits:
-    - max sessions/user
-    - idle timeout
-    - reconnect grace period
-
-  Planning
-
-  1. Add POST /api/terminal/ticket.
-  2. Ticket must be:
-     - random
-     - single-use
-     - short-lived, around 10 seconds
-  3. Add /ws/terminal?ticket=....
-  4. On WS connect:
-     - validate ticket
-     - enforce Admin role
-     - call agent PTY open
-  5. Pipe browser input/output to agent PTY.
-  6. Add xterm.js frontend with resize handling.
-  7. Add audit events for session open/close.
-  8. Add resource limits.
-
-  Outcome checklist
-
-  - [ ] Terminal page creates xterm instance.
-  - [ ] Frontend requests short-lived ticket.
-  - [ ] WebSocket opens only with valid ticket.
-  - [ ] Ticket cannot be reused.
-  - [ ] Non-Admin is denied.
-  - [ ] Shell prompt appears.
-  - [ ] whoami shows non-root user.
-  - [ ] Resize works.
-  - [ ] top/vim work because PTY is real.
-  - [ ] Idle timeout enforced.
-  - [ ] Max terminal sessions enforced.
-  - [ ] Session open/close audited.
-  - [ ] Agent cleans up PTY on disconnect.
-
-  ---
-
-  Phase 7 — Storage and network management with agent-backed write operations
-
-  Aim
-
-  Move beyond read-only status pages into real server management: mounts, pools, network configuration, service restart, reboot/shutdown — all routed through nexos-agent.
-
-  Status before starting
-
-  Basic metrics exist. No privileged agent-backed storage/network operations exist. Storage and network frontend pages should exist by now from Phase 4.
-
-  Requirements to check
-
-  - Which storage features are v1:
-    - list disks
-    - mount/unmount
-    - create pool
-    - format disk?
-  - Whether destructive storage operations are allowed in v1.
-  - Confirmation style:
-    - typed confirmation for format/reboot/unmount
-  - Network features:
-    - read-only interface list first
-    - up/down?
-    - IP config?
-    - Tailscale integration later?
-
-  Planning
-
-  1. Add StorageController.
-  2. Add NetworkController.
-  3. Implement read-only disk/interface inventory first.
-  4. Add agent-backed operations one at a time:
-     - mount
-     - unmount
-     - service restart
-     - reboot/shutdown
-  5. Add typed confirmations in frontend.
-  6. Add audit entries for every privileged operation.
-  7. Add rollback/partial failure reporting for multi-step storage operations.
-
-  Outcome checklist
-
-  - [ ] Disk list renders.
-  - [ ] Mount list renders.
-  - [ ] Mount/unmount goes through agent.
-  - [ ] Reboot/shutdown requires typed confirmation.
-  - [ ] Network interface details render.
-  - [ ] Any network write goes through agent.
-  - [ ] No controller shells out.
-  - [ ] All privileged operations are audited.
-  - [ ] Partial failures show structured progress/errors.
-  - [ ] Storage operations cannot target paths outside allowed root/policy.
-
-  ---
-
-  Phase 8 — App Store and Docker hardening
-
-  Aim
-
-  Make Docker/app management production-safe: schema-validated app definitions, curated registry, sandboxed volumes, rootless Docker guidance, privileged app warnings, update/rollback path.
-
-  This strengthens the existing app work against the Docker threat model in architectures/05-docker-integration-architecture.md:86.
-
-  Status before starting
-
-  Docker and App Store endpoints exist. App installer exists. But production hardening is incomplete.
-
-  Requirements to check
-
-  - App registry source and trust model.
-  - JSON schema for app definitions.
-  - Whether third-party registries are allowed.
-  - Privileged app policy.
-  - Rootless Docker or socket proxy deployment strategy.
-  - Container ownership model:
-    - only NexOS-created containers?
-    - arbitrary host containers?
-
-  Planning
-
-  1. Validate app definitions against strict schema.
-  2. Reject unknown fields.
-  3. Ensure all volume host paths resolve inside /DATA.
-  4. Add typed confirmation for privileged apps.
-  5. Add rootless Docker documentation.
-  6. Add runtime warning if Docker socket is root-equivalent.
-  7. Add app update check and rollback design.
-  8. Add audit logs for install/uninstall/update.
-
-  Outcome checklist
-
-  - [ ] App definitions schema-validated.
-  - [ ] Unknown fields rejected.
-  - [ ] Volumes cannot mount outside /DATA.
-  - [ ] Docker socket mount is never silently allowed.
-  - [ ] Privileged apps require typed confirmation.
-  - [ ] App install writes audit log.
-  - [ ] App uninstall writes audit log.
-  - [ ] Rootless Docker deployment documented.
-  - [ ] Docker unavailable state remains graceful.
-  - [ ] App install rollback works on failure.
-
-  ---
-
-  Phase 9 — Monitoring, observability, notifications, and backups
-
-  Aim
-
-  Make NexOS operationally useful beyond “right now” metrics by adding history, notifications, backups, and recovery.
-
-  This follows additional architecture needs from architectures/08-additional-architectures.md:5.
-
-  Status before starting
-
-  Dashboard polls live stats. No historical metrics store, notifications, backup/restore, or Prometheus export are visible.
-
-  Requirements to check
-
-  - Metrics retention:
-    - 1 min for 48h?
-    - 1 hour for 30 days?
-    - 1 day for 1 year?
-  - Notification destinations:
-    - in-app only first
-    - email/Discord/Telegram/ntfy later
-  - Backup destinations:
-    - local disk
-    - S3-compatible
-    - rsync
-  - Restore requirements:
-    - DB restore
-    - app config volumes
-    - settings
-
-  Planning
-
-  1. Add metrics rollup table.
-  2. Add scheduled metrics collector.
-  3. Add Monitoring page for history.
-  4. Add notification event bus.
-  5. Add in-app notification center.
-  6. Add backup job model.
-  7. Add manual backup.
-  8. Add restore flow and test it.
-  9. Optional: Prometheus endpoint.
-
-  Outcome checklist
-
-  - [ ] Historical metrics stored.
-  - [ ] Monitoring page reads historical metrics, not live buffer.
-  - [ ] Retention cleanup job exists.
-  - [ ] Notifications generated for disk threshold/container crash/login failures.
-  - [ ] Backup job can snapshot NexOS DB.
-  - [ ] Backup job can archive app config volumes.
-  - [ ] Restore has been tested.
-  - [ ] Backup/restore events audited.
-  - [ ] Failed backup produces visible notification.
-
-  ---
-
-  Phase 10 — Production security hardening and public-readiness gate
-
-  Aim
-
-  Complete the security checklist before NexOS is exposed outside a trusted LAN/Tailnet.
-
-  This directly implements architectures/07-security-architecture.md:155.
-
-  Status before starting
-
-  Basic auth and rate limiting exist. Many hardening items are incomplete or unverified:
-
-  - TLS not integrated
-  - 2FA not implemented
-  - RBAC annotations incomplete
-  - audit logging incomplete
-  - refresh token rotation incomplete
-  - Docker socket risk remains
-  - no CI/dependency scan found
-  - backups/restore not done
-
-  Requirements to check
-
-  - Is public internet exposure allowed at all?
-  - If yes:
-    - mandatory TLS
-    - mandatory 2FA
-    - reverse proxy
-    - fail2ban/additional auth
-  - Dependency scanning choice:
-    - Dependabot/Renovate
-    - OWASP Dependency-Check
-    - npm audit / osv-scanner
-  - Secret management:
-    - env vars
-    - mounted secrets file
-
-  Planning
-
-  1. Work through security checklist item by item.
-  2. Add method-level RBAC to all sensitive endpoints.
-  3. Add audit log coverage.
-  4. Add global error sanitization.
-  5. Add 2FA for Admin.
-  6. Add TLS/reverse proxy deployment docs.
-  7. Add dependency scanning.
-  8. Add CI workflow.
-  9. Run security review.
-
-  Outcome checklist
-
-  - [ ] No default credentials.
-  - [ ] TLS configured for production.
-  - [ ] 2FA available, mandatory for remote access.
-  - [ ] Access token never persisted to localStorage/sessionStorage.
-  - [ ] Refresh cookie is httpOnly/Secure/SameSite in HTTPS.
-  - [ ] Docker socket and agent socket are not network-reachable.
-  - [ ] RBAC enforced server-side.
-  - [ ] Audit log is complete and tamper-resistant.
-  - [ ] Dependency scans run in CI.
-  - [ ] Backups and restore tested.
-  - [ ] Secrets not committed.
-  - [ ] Errors do not leak stack traces/internal paths.
-  - [ ] Security review passes before internet exposure.
-
-  ---
-
-  Phase 11 — Reverse proxy, updates, and self-management
-
-  Aim
-
-  Add the platform features expected from a serious self-hosted server manager: clean app URLs, TLS routing, NexOS self-update, release channels, and rollback.
-
-  Status before starting
-
-  No reverse proxy management or self-update flow is visible. Docker App Store exists, so this is the next layer of app usability.
-
-  Requirements to check
-
-  - Caddy or Nginx?
-  - Reverse proxy as:
-    - NexOS-managed container
-    - host service via agent
-  - Domain/TLS provider:
-    - local LAN
-    - Tailscale certs
-    - public ACME
-  - Self-update packaging:
-    - Docker image
-    - systemd jar
-    - Debian package later
-
-  Planning
-
-  1. Implement reverse proxy rule model.
-  2. Add UI for domain → container:port.
-  3. Generate validated proxy config.
-  4. Reload proxy through agent or Docker API.
-  5. Add NexOS version check.
-  6. Add signed update download.
-  7. Add health-check and rollback.
-
-  Outcome checklist
-
-  - [ ] App can be exposed as domain/subdomain.
-  - [ ] Proxy config validation prevents injection.
-  - [ ] TLS mode supported.
-  - [ ] Proxy reload audited.
-  - [ ] NexOS update check exists.
-  - [ ] Update verifies checksum/signature.
-  - [ ] Failed update rolls back.
-  - [ ] User confirmation required for updates.
-
-  ---
-
-  Phase 12 — AI ops assistant
-
-  Aim
-
-  Add an AI assistant that helps operate the server without bypassing security boundaries.
-
-  This must follow architectures/08-additional-architectures.md:122: the AI gets only fixed service tools and never raw shell/filesystem access.
-
-  Status before starting
-
-  No AI assistant implementation exists. Backend services are not yet fully mature/audited enough to expose as tools safely.
-
-  Requirements to check
-
-  - Which model/provider to use.
-  - Local vs cloud inference.
-  - Tool set:
-    - read stats
-    - list containers
-    - restart container
-    - list files
-    - suggest cleanup
-  - Confirmation policy:
-    - all destructive actions require manual user click
-  - Audit policy:
-    - AI suggestions
-    - AI tool calls
-    - user-approved actions
-
-  Planning
-
-  1. Define AI tool interface mapping to existing service methods.
-  2. Enforce same RBAC as REST endpoints.
-  3. Add “proposal then confirm” pattern for destructive operations.
-  4. Add audit log entries for AI actions.
-  5. Add UI chat panel.
-  6. Add tests proving AI cannot bypass PathSandbox/RBAC.
-
-  Outcome checklist
-
-  - [ ] AI has no raw shell access.
-  - [ ] AI has no unrestricted filesystem access.
-  - [ ] Tools map to existing services.
-  - [ ] RBAC enforced for AI tool calls.
-  - [ ] Destructive action requires user confirmation.
-  - [ ] AI actions audited.
-  - [ ] Prompt/tool outputs do not leak secrets.
-  - [ ] Security review passes.
-
-  ---
-
-  Recommended immediate next order
-
-  Given the current repository state, I would proceed in this order:
-
-  1. Phase 0 — Baseline cleanup and commit current work
-  2. Phase 1 — Finish File Manager
-  3. Phase 2 — Fix auth/session/cookies
-  4. Phase 3 — Add file hardening + audit foundation
-  5. Phase 4 — Enable System/Storage/Network/Settings pages
-  6. Phase 5 — Build nexos-agent
-  7. Phase 6 — Implement Web Terminal
-
-  That order gives the fastest path from the current app to a stable, usable NexOS while respecting the architecture’s main security rule: Spring Boot must remain unprivileged; root-level
-  operations must go through a narrow local agent, never arbitrary shell execution.
+### Resumed Phase 3 — File Security Hardening and Audit Foundation
+
+**Goal:** Strengthen file operations against traversal/symlink attacks, unsafe uploads, resource abuse, and missing audit records.
+
+**Scope**
+
+- symlink/path handling
+- hidden-file policy
+- blocked executable extensions / optional allow-list
+- upload-size limits
+- structured audit events
+- authenticated user propagation
+
+**Primary task:** [`task-05-file-service-hardening-audit.md`](./task-05-file-service-hardening-audit.md)
+
+**Completion criteria**
+
+- [ ] Symlink escape tests pass.
+- [ ] Hidden-file behavior is consistent.
+- [ ] Risky extensions are controlled.
+- [ ] Maximum upload size is enforced.
+- [ ] File mutations produce audit entries.
+- [ ] User/action/target/time are recorded.
+- [ ] Existing file-manager behavior does not regress.
+
+---
+
+### Resumed Phase 4 — System, Storage, Network, and Settings UI
+
+**Goal:** Turn the disabled management pages into real, authenticated screens while keeping privileged writes out of Spring Boot.
+
+**Scope**
+
+- `/system`
+- `/storage`
+- `/network`
+- `/settings`
+- system/network/storage read APIs
+- profile/password management
+- role-aware navigation
+
+**Primary task:** [`task-02-system-storage-network-settings-pages.md`](./task-02-system-storage-network-settings-pages.md)
+
+**Important architecture boundary:** read-only metrics may stay in Spring Boot. Operations that actually modify mounts, network state, system state, or other root-owned resources must use `nexos-agent` according to `../architectures/04-linux-bridge-architecture.md`.
+
+**Completion criteria**
+
+- [ ] Routes exist and render.
+- [ ] Sidebar items are enabled where allowed by role.
+- [ ] System page shows core host information/metrics.
+- [ ] Storage page shows `/DATA` usage and browsing.
+- [ ] Network page shows interface details.
+- [ ] Settings page shows current user and supports intended profile/password flow.
+- [ ] Server-side RBAC protects endpoints.
+- [ ] Viewer cannot perform administrative writes.
+
+---
+
+### Resumed Phase 5 — Privileged `nexos-agent`
+
+**Goal:** Create the narrow root-capable Linux bridge required for privileged operations.
+
+**Architecture authority:** `../architectures/04-linux-bridge-architecture.md` and `../architectures/07-security-architecture.md`.
+
+**Scope**
+
+- standalone Go/Rust agent
+- Unix-domain socket only
+- strict versioned request protocol
+- explicit operation allow-list
+- `/v1/ping`
+- future terminal, storage, network, reboot/shutdown, package/service operations
+- audit logging
+- Spring Boot `AgentClient`
+- systemd deployment
+
+**Primary task:** [`task-04-nexos-agent.md`](./task-04-nexos-agent.md)
+
+**Important:** `task-04` contains its own internal implementation phases. Those internal phases describe how the agent itself is built; they are not the same as this resumed-development Phase 5.
+
+**Completion criteria**
+
+- [ ] Agent binds only a Unix socket.
+- [ ] Protocol is versioned and explicitly validated.
+- [ ] `/v1/ping` works.
+- [ ] Unsupported operations are rejected.
+- [ ] No arbitrary command-execution API exists.
+- [ ] Root-required operations are allow-listed.
+- [ ] Agent actions are audited.
+- [ ] Spring Boot can call the agent through `AgentClient`.
+- [ ] systemd packaging exists.
+- [ ] Socket permissions restrict access to intended clients.
+
+---
+
+### Resumed Phase 6 — Web Terminal
+
+**Goal:** Provide a real browser terminal using xterm.js + authenticated WebSocket + real PTY allocation through `nexos-agent`.
+
+**Primary task:** [`task-03-web-terminal.md`](./task-03-web-terminal.md)
+
+**Dependencies:** Resumed Phase 5 (`nexos-agent`).
+
+**Completion criteria**
+
+- [ ] Terminal page creates xterm.js instance.
+- [ ] Short-lived single-use ticket authenticates the WebSocket.
+- [ ] Only authorized roles can open sessions.
+- [ ] Agent allocates a real PTY.
+- [ ] Shell is non-root by default.
+- [ ] Resize works.
+- [ ] Reconnect/session grace behavior works.
+- [ ] Idle timeout and concurrent-session limits work.
+- [ ] Terminal sessions are audited.
+
+---
+
+### Resumed Phase 7 — Agent-Backed Storage and Network Management
+
+**Goal:** Move from read-only management pages to carefully controlled privileged operations.
+
+**Scope**
+
+- disk/mount inventory
+- mount/unmount
+- storage pools where supported
+- network interface configuration
+- service restart
+- reboot/shutdown
+- typed confirmation for destructive operations
+- structured partial-failure reporting
+
+**Completion criteria**
+
+- [ ] Read-only inventory works.
+- [ ] Every privileged write goes through `nexos-agent`.
+- [ ] Reboot/shutdown/destructive storage actions require strong confirmation.
+- [ ] Operations are audited.
+- [ ] Partial failures are represented explicitly.
+- [ ] No controller directly shells out to the host.
+
+---
+
+### Resumed Phase 8 — Docker and App Store Hardening
+
+**Goal:** Reduce the privilege and supply-chain risks of Docker/App Store management.
+
+**Primary task:** [`task-08-docker-socket-security.md`](./task-08-docker-socket-security.md)
+
+**Scope**
+
+- app-definition schema validation
+- unknown-field rejection
+- volume-path sandboxing
+- privileged-app confirmation
+- rootless Docker deployment guidance
+- app ownership checks
+- update/rollback design
+- audit coverage
+
+---
+
+### Resumed Phase 9 — Monitoring, Notifications, and Backups
+
+**Goal:** Make NexOS operationally useful over time, not only for the current live state.
+
+**Scope**
+
+- historical metric storage/rollups
+- Monitoring screen
+- notifications/event bus
+- DB backups
+- application configuration backups
+- restore testing
+- optional Prometheus export
+
+**Architecture reference:** `../architectures/08-additional-architectures.md`
+
+---
+
+### Resumed Phase 10 — Production Security Gate
+
+**Goal:** Complete the security checklist before exposure beyond a trusted LAN/Tailnet.
+
+**Architecture authority:** `../architectures/07-security-architecture.md`
+
+**Scope**
+
+- TLS/WSS
+- 2FA
+- complete RBAC
+- complete audit logging
+- dependency scanning
+- secure secrets
+- error sanitization
+- Docker/agent socket exposure verification
+- backup/restore verification
+- rate limiting
+
+**Completion rule:** this phase is a release gate, not merely another feature milestone.
+
+---
+
+### Resumed Phase 11 — Reverse Proxy, Updates, and Self-Management
+
+**Goal:** Let NexOS manage hosted-app ingress and its own lifecycle.
+
+**Scope**
+
+- reverse-proxy rules
+- validated proxy configuration
+- TLS integration
+- self-update checks
+- signed/checksummed updates
+- health-check and rollback
+
+**Architecture reference:** `../architectures/08-additional-architectures.md`
+
+---
+
+### Resumed Phase 12 — AI Operations Assistant
+
+**Goal:** Add an AI assistant without creating a privileged security bypass.
+
+**Architecture rule:** AI gets fixed tools mapped to already-authorized backend services. It must never receive raw shell or unrestricted filesystem access.
+
+**Scope**
+
+- tool interface over existing services
+- same RBAC as the logged-in user
+- explicit confirmation for destructive actions
+- audit trail for AI proposals/tool calls/user approvals
+- tests proving the AI cannot bypass security boundaries
+
+---
+
+## 5. Recommended Resumed Sequence
+
+```text
+Phase 0  Baseline stabilization
+   ↓
+Phase 1  File Manager
+   ↓
+Phase 2  Auth/session
+   ↓
+Phase 3  File hardening + audit
+   ↓
+Phase 4  System/Storage/Network/Settings
+   ↓
+Phase 5  nexos-agent
+   ↓
+Phase 6  Web Terminal
+   ↓
+Phase 7  Privileged Storage/Network
+   ↓
+Phase 8  Docker/App Store hardening
+   ↓
+Phase 9  Monitoring/Notifications/Backups
+   ↓
+Phase 10 Production security gate
+   ↓
+Phase 11 Reverse proxy + self-management
+   ↓
+Phase 12 AI ops assistant
+```
+
+The sequence may be changed when an implementation dependency requires it, but the architectural security boundary must not be weakened to make a phase easier.
+
+## 6. Task Mapping
+
+| Resumed phase | Primary task/reference |
+|---|---|
+| Phase 0 | Repository baseline; no single task file |
+| Phase 1 | `task-01-files-upload-download.md` |
+| Phase 2 | `task-07-auth-session-cookie-fixes.md` |
+| Phase 3 | `task-05-file-service-hardening-audit.md` |
+| Phase 4 | `task-02-system-storage-network-settings-pages.md` |
+| Phase 5 | `task-04-nexos-agent.md` |
+| Phase 6 | `task-03-web-terminal.md` |
+| Phase 7 | `task-02` + `task-04` + architecture docs |
+| Phase 8 | `task-08-docker-socket-security.md` + architecture 05/07 |
+| Phase 9 | architecture 08 |
+| Phase 10 | architecture 07 + task 06/07/08 |
+| Phase 11 | architecture 08 |
+| Phase 12 | architecture 08 + architecture 07 |
+
+## 7. Status Rules
+
+Use these status labels consistently:
+
+- **PLANNED** — documented but not started.
+- **IN PROGRESS** — code changes are actively being made.
+- **IMPLEMENTED** — code exists, but final verification is still pending.
+- **VERIFIED** — implementation plus required tests/checks completed.
+- **BLOCKED** — cannot proceed because a prerequisite is missing.
+- **DEFERRED** — intentionally postponed with a documented reason.
+
+Do not mark a phase `VERIFIED` simply because files were created.
+
+## 8. Current Resume Point
+
+**Resumed Phase 0 — Baseline Stabilization** is the first phase of this continuation plan.
+
+Before moving to Phase 1, establish and record a clean repository baseline. Do not use the old architecture numbering to decide what comes next.
+
+## 9. Decision Rule for Future Agents
+
+When a future AI coding agent starts work on NexOS:
+
+```text
+What is the product supposed to be?
+        → ../architectures/
+
+Where is the project now / what was unfinished?
+        → this file + project-analysis.md
+
+What are the implementation details for a particular task?
+        → task-*.md
+
+Which security design wins when documents conflict?
+        → ../architectures/07-security-architecture.md
+```
+
+This is the intended documentation contract for resumed NexOS development.
