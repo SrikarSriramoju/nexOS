@@ -36,10 +36,32 @@ async function request<T>(
 
   if (!response.ok) {
     const body = await response.json().catch(() => ({ error: response.statusText }))
-    throw new ApiError(body.error || 'Request failed', response.status)
+    throw new ApiError(body.message || body.error || 'Request failed', response.status)
   }
 
   return response.json()
+}
+
+async function requestBlob(path: string): Promise<Blob> {
+  const accessToken = useAuthStore.getState().getAccessToken()
+  const headers: Record<string, string> = {}
+
+  if (accessToken) {
+    headers['Authorization'] = `Bearer ${accessToken}`
+  }
+
+  const response = await fetch(path, {
+    method: 'GET',
+    headers,
+    credentials: 'include',
+  })
+
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({ error: response.statusText }))
+    throw new ApiError(body.message || body.error || 'Request failed', response.status)
+  }
+
+  return response.blob()
 }
 
 export const apiClient = {
@@ -64,4 +86,5 @@ export const apiClient = {
     }),
   patch: <T>(path: string, body?: unknown) =>
     request<T>(path, { method: 'PATCH', body: body ? JSON.stringify(body) : undefined }),
+  getBlob: requestBlob,
 }
