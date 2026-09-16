@@ -1,6 +1,10 @@
 nexos:
   filesystem:
     root: /home/srikar/.nexosData
+    max-upload-size-mb: 100
+    # Empty = block known executable extensions. Comma-separated values enable
+    # strict allow-list mode, e.g. "pdf,txt,jpg,png,zip".
+    allowed-extensions: ${NEXOS_ALLOWED_EXTENSIONS:}
   metrics:
     interval-ms: 1000
   registry:
@@ -32,7 +36,7 @@ spring:
     show-sql: false
     properties:
       hibernate:
-        dialect: org.hibernate.community.dialect.SQLiteDialect
+        dialect: org.hibernate.community.dialects.SQLiteDialect
   web:
     resources:
       static-locations: classpath:/static/
