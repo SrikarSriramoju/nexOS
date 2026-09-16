@@ -13,6 +13,7 @@ public class UserService {
 
     private final UserRepository userRepository;
     private final Argon2PasswordEncoder passwordEncoder;
+    private final SessionService sessionService;
 
     @Transactional
     public User createUser(String username, String rawPassword) {
@@ -35,5 +36,24 @@ public class UserService {
     public void updateLastLogin(User user) {
         user.setLastLogin(Instant.now());
         userRepository.save(user);
+    }
+
+    @Transactional
+    public void changePassword(String username, String currentPassword, String newPassword) {
+        if (newPassword == null || newPassword.length() < 8) {
+            throw new IllegalArgumentException("Password must be at least 8 characters");
+        }
+        User user = userRepository.findByUsername(username)
+                .orElseThrow(() -> new IllegalArgumentException("User not found"));
+        if (!verifyPassword(user, currentPassword)) {
+            throw new IllegalArgumentException("Current password is incorrect");
+        }
+        if (verifyPassword(user, newPassword)) {
+            throw new IllegalArgumentException("New password must be different from the current password");
+        }
+
+        user.setPasswordHash(passwordEncoder.encode(newPassword));
+        userRepository.save(user);
+        sessionService.revokeAllUserSessions(user);
     }
 }
