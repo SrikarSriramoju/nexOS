@@ -11,79 +11,87 @@ import java.nio.file.Paths;
 import java.util.Objects;
 
 /**
- * Path sandboxing — enforces that all filesystem operations stay within the
- * configured root directory (e.g. /DATA). This is the single choke-point for
- * every path the application constructs from user input.
- *
- * <p>Per security architecture doc 7 §7: PathSandbox is mandatory on every
- * filesystem operation, no exceptions.
+ * Path sandboxing — enforces that filesystem operations stay within the
+ * configured root directory. This is the single choke-point for paths built
+ * from user input.
  */
 @Component
 public class PathSandbox {
 
     private final String rootPath;
+    private final Path root;
 
     public PathSandbox(@Value("${nexos.filesystem.root:/DATA}") String rootPath) {
-        this.rootPath = Paths.get(rootPath).toAbsolutePath().normalize().toString();
+        this.root = Paths.get(rootPath).toAbsolutePath().normalize();
+        this.rootPath = this.root.toString();
     }
 
     /**
-     * Resolve {@code requestedPath} and verify it stays within the sandbox root.
-     *
-     * @throws PathTraversalException if the path escapes the root
+     * Resolve a user path and validate both lexical traversal and the real
+     * filesystem target. Existing paths are resolved with toRealPath(). For a
+     * new path, the nearest existing ancestor is resolved so a symlinked
+     * parent cannot silently redirect a create/upload outside the sandbox.
      */
     public Path resolve(String requestedPath) {
         Objects.requireNonNull(requestedPath, "Path must not be null");
-
         if (requestedPath.isEmpty()) {
             throw new PathTraversalException("Path traversal attempt detected: (empty path)");
         }
 
         Path requested = Paths.get(requestedPath);
+        Path resolved = requested.isAbsolute()
+                ? requested.toAbsolutePath().normalize()
+                : root.resolve(requested).normalize();
 
-        Path resolved;
-        if (requested.isAbsolute()) {
-            resolved = requested.toAbsolutePath().normalize();
-        } else {
-            resolved = Paths.get(rootPath, requestedPath).normalize();
+        if (!isLexicallyWithinRoot(resolved)) {
+            throw new PathTraversalException("Path traversal attempt detected");
         }
-
         if (!isWithinRoot(resolved)) {
-            throw new PathTraversalException("Path traversal attempt detected: " + requestedPath);
+            throw new PathTraversalException("Path traversal attempt detected");
         }
-
         return resolved;
     }
 
     /**
-     * Verify that {@code path} stays within the sandbox root, even when
-     * symlinks are followed. Returns true only if the path resolves to
-     * either the root itself or a descendant of the root after symlink
-     * resolution.
+     * Revalidate a resolved path immediately before a filesystem operation.
+     * This narrows the symlink TOCTOU window and also checks an existing target
+     * after the caller has resolved its parent/destination.
+     */
+    public Path validateForOperation(Path path) {
+        if (path == null || !isLexicallyWithinRoot(path.toAbsolutePath().normalize())
+                || !isWithinRoot(path.toAbsolutePath().normalize())) {
+            throw new PathTraversalException("Path traversal attempt detected");
+        }
+        return path.toAbsolutePath().normalize();
+    }
+
+    /**
+     * Verify that a path and its real filesystem target remain inside the root.
+     * For a non-existent target, the nearest existing ancestor is checked.
      */
     public boolean isWithinRoot(Path path) {
-        String normalized = path.toAbsolutePath().normalize().toString();
-        if (normalized.equals(rootPath)) {
-            return true;
-        }
-        if (!normalized.startsWith(rootPath + java.io.File.separator)) {
+        Path normalized = path.toAbsolutePath().normalize();
+        if (!isLexicallyWithinRoot(normalized)) {
             return false;
         }
-        // Symlink check: if the path exists on disk, follow it. If the real
-        // path is outside the root, reject — this catches symlink-based escapes.
+
         try {
-            if (Files.exists(path)) {
-                Path real = path.toRealPath();
-                String realNormalized = real.toString();
-                if (realNormalized.equals(rootPath)) {
-                    return true;
+            Path existing = normalized;
+            while (!Files.exists(existing)) {
+                existing = existing.getParent();
+                if (existing == null) {
+                    return false;
                 }
-                return realNormalized.startsWith(rootPath + java.io.File.separator);
             }
+            Path real = existing.toRealPath();
+            return isLexicallyWithinRoot(real);
         } catch (IOException e) {
             return false;
         }
-        return true;
+    }
+
+    private boolean isLexicallyWithinRoot(Path path) {
+        return path.equals(root) || path.startsWith(root);
     }
 
     public String getRootPath() {
