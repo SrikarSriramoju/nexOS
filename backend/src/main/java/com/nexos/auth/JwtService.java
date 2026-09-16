@@ -98,4 +98,8 @@ public class JwtService {
     public long getAccessTokenTtlSeconds() {
         return accessTokenTtlMinutes * 60;
     }
+
+    public long getRefreshTokenTtlSeconds() {
+        return refreshTokenTtlDays * 24 * 60 * 60;
+    }
 }
