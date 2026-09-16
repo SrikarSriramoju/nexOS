@@ -37,7 +37,7 @@ export function FilesPage() {
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ['files'] })
 
   const uploadMutation = useMutation({
-    mutationFn: ({ file, relativePath }: { file: File; relativePath: string }) => filesApi.upload(relativePath, file),
+    mutationFn: ({ file, relativePath }: { file: File; relativePath: string }) => filesApi.upload(file, relativePath),
     onSuccess: invalidate,
   })
 
