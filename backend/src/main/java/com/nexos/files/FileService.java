@@ -1,9 +1,15 @@
 package com.nexos.files;
 
+import com.nexos.audit.AuditLogService;
 import com.nexos.files.dto.FileInfo;
 import com.nexos.files.exception.FileNotFoundException;
+import com.nexos.files.exception.FileTooLargeException;
+import com.nexos.files.exception.FileTypeNotAllowedException;
+import com.nexos.files.exception.HiddenFileAccessException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.UrlResource;
 import org.springframework.stereotype.Service;
@@ -16,53 +22,66 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import java.util.stream.Stream;
 
 /**
- * All file operations are sandboxed to the configured root directory (/DATA).
+ * Sandboxed file operations for the NexOS file manager.
  *
- * <p>Every path is validated through {@link PathSandbox#resolve(String)} before
- * use, making it impossible for callers to touch anything outside /DATA.
- *
- * <p>Methods do NOT traverse symlinks that point outside the sandbox
- * (PathSandbox.isWithinRoot checks this), and do NOT follow directory symlinks
- * to prevent /proc/self/mem style escapes.
+ * <p>Every user-controlled path passes through PathSandbox. Hidden paths and
+ * risky uploads are rejected consistently, uploads are size-limited, and file
+ * operations are written to the append-only audit trail.
  */
 @Service
 public class FileService {
 
     private static final Logger log = LoggerFactory.getLogger(FileService.class);
+    private static final Set<String> DEFAULT_BLOCKED_EXTENSIONS = Set.of(
+            "exe", "dll", "bat", "cmd", "sh", "bash", "py", "pl", "rb",
+            "msi", "scr", "pif", "com", "vbs", "ps1", "so", "dylib", "app"
+    );
+    private static final long DEFAULT_MAX_UPLOAD_BYTES = 100L * 1024 * 1024;
 
     private final PathSandbox sandbox;
+    private final AuditLogService auditLogService;
+    private final long maxUploadBytes;
+    private final Set<String> allowedExtensions;
 
+    /** Compatibility constructor retained for existing unit tests. */
     public FileService(PathSandbox sandbox) {
+        this(sandbox, null, DEFAULT_MAX_UPLOAD_BYTES, "");
+    }
+
+    @Autowired
+    public FileService(
+            PathSandbox sandbox,
+            AuditLogService auditLogService,
+            @Value("${nexos.filesystem.max-upload-size-mb:100}") long maxUploadSizeMb,
+            @Value("${nexos.filesystem.allowed-extensions:}") String allowedExtensions) {
         this.sandbox = sandbox;
-        // Ensure the sandbox root exists on startup
+        this.auditLogService = auditLogService;
+        this.maxUploadBytes = Math.multiplyExact(Math.max(1, maxUploadSizeMb), 1024L * 1024L);
+        this.allowedExtensions = parseExtensions(allowedExtensions);
+
         try {
             Files.createDirectories(Path.of(sandbox.getRootPath()));
         } catch (IOException e) {
-            log.warn("Could not create sandbox root {}: {}", sandbox.getRootPath(), e.getMessage());
+            log.warn("Could not create sandbox root: {}", e.getMessage());
         }
     }
 
     // ── List ─────────────────────────────────────────────────────────────────
 
-    /**
-     * List entries in a directory.
-     *
-     * @param relativePath path relative to the sandbox root (empty string = root)
-     * @return entries sorted: directories first, then files, alphabetically
-     * @throws FileNotFoundException if the path doesn't exist or is not a directory
-     */
     public List<FileInfo> list(String relativePath) {
         Path root = Path.of(sandbox.getRootPath());
-
-        // Empty/blank path → list the sandbox root itself
         Path dir;
         if (relativePath == null || relativePath.isBlank()) {
             dir = root;
         } else {
+            rejectHiddenPath(relativePath);
             dir = sandbox.resolve(relativePath);
             if (Files.notExists(dir)) {
                 throw new FileNotFoundException("Path not found: " + relativePath);
@@ -70,73 +89,85 @@ public class FileService {
             if (!Files.isDirectory(dir)) {
                 throw new IllegalArgumentException("Not a directory: " + relativePath);
             }
+            sandbox.validateForOperation(dir);
         }
 
         try (Stream<Path> stream = Files.list(dir)) {
             return stream
-                    .filter(p -> {
-                        // Skip hidden files and dotfile directories
-                        String name = p.getFileName().toString();
-                        return !name.startsWith(".");
-                    })
+                    .filter(p -> !isHiddenName(p.getFileName().toString()))
                     .sorted(Comparator
-                            .comparing((Path p) -> !Files.isDirectory(p))  // dirs first
-                            .thenComparing(p -> p.getFileName().toString().toLowerCase()))
+                            .comparing((Path p) -> !Files.isDirectory(p))
+                            .thenComparing(p -> p.getFileName().toString().toLowerCase(Locale.ROOT)))
                     .map(p -> FileInfo.from(root, p))
                     .toList();
         } catch (IOException e) {
-            log.error("Failed to list directory {}: {}", relativePath, e.getMessage());
+            log.error("Failed to list directory: {}", e.getMessage());
             throw new RuntimeException("Failed to list directory", e);
         }
     }
 
     // ── Create directory ─────────────────────────────────────────────────────
 
-    /**
-     * Create a directory (and any non-existent parents).
-     *
-     * @param relativePath desired directory path relative to the sandbox root
-     * @return the created directory's info
-     */
     public FileInfo createDirectory(String relativePath) {
         if (relativePath == null || relativePath.isBlank()) {
             throw new IllegalArgumentException("Directory name must not be empty");
         }
+        rejectHiddenPath(relativePath);
         Path dir = sandbox.resolve(relativePath);
+        sandbox.validateForOperation(dir);
 
         try {
             Files.createDirectories(dir);
-            log.info("[FileService] Created directory: {}", dir);
+            log.info("[FileService] Created directory: {}", relativeTarget(dir));
+            audit(null, null, "FILE_CREATE_DIR", relativeTarget(dir), null);
             return FileInfo.from(Path.of(sandbox.getRootPath()), dir);
         } catch (IOException e) {
-            log.error("Failed to create directory {}: {}", relativePath, e.getMessage());
-            throw new RuntimeException("Failed to create directory: " + relativePath, e);
+            log.error("Failed to create directory: {}", e.getMessage());
+            throw new RuntimeException("Failed to create directory", e);
         }
+    }
+
+    public FileInfo createDirectory(String relativePath, Long userId, String sourceIp) {
+        FileInfo result = createDirectory(relativePath);
+        audit(userId, sourceIp, "FILE_CREATE_DIR", result.relativePath(), null);
+        return result;
     }
 
     // ── Upload ────────────────────────────────────────────────────────────────
 
-    /**
-     * Save an uploaded file into the sandbox.
-     *
-     * @param relativePath target directory relative to the sandbox root
-     * @param file the uploaded file
-     * @return the saved file's info
-     */
     public FileInfo upload(String relativePath, MultipartFile file) {
+        return uploadInternal(relativePath, file, null, null);
+    }
+
+    public FileInfo upload(String relativePath, MultipartFile file, Long userId, String sourceIp) {
+        return uploadInternal(relativePath, file, userId, sourceIp);
+    }
+
+    private FileInfo uploadInternal(String relativePath, MultipartFile file, Long userId, String sourceIp) {
         if (file == null || file.isEmpty()) {
             throw new IllegalArgumentException("File must not be empty");
         }
-        // Sanitize the filename to strip any path components
+        if (file.getSize() > maxUploadBytes) {
+            throw new FileTooLargeException(file.getSize(), maxUploadBytes);
+        }
+
         String filename = sanitizeFilename(file.getOriginalFilename());
+        rejectHiddenPath(filename);
+        validateExtension(filename);
+
         Path targetDir = (relativePath == null || relativePath.isBlank())
                 ? Path.of(sandbox.getRootPath())
                 : sandbox.resolve(relativePath);
-        Path targetFile = targetDir.resolve(filename);
+        rejectHiddenPath(relativePath);
+        sandbox.validateForOperation(targetDir);
+        Path targetFile = targetDir.resolve(filename).normalize();
+        sandbox.validateForOperation(targetFile);
 
         try (InputStream in = file.getInputStream()) {
             Files.copy(in, targetFile, StandardCopyOption.REPLACE_EXISTING);
-            log.info("[FileService] Uploaded {} -> {}", filename, targetFile);
+            log.info("[FileService] Uploaded {}", relativeTarget(targetFile));
+            audit(userId, sourceIp, "FILE_UPLOAD", relativeTarget(targetFile),
+                    Map.of("size", file.getSize()));
             return FileInfo.from(Path.of(sandbox.getRootPath()), targetFile);
         } catch (IOException e) {
             log.error("Failed to upload {}: {}", filename, e.getMessage());
@@ -146,48 +177,60 @@ public class FileService {
 
     // ── Download / read ──────────────────────────────────────────────────────
 
-    /**
-     * Return a {@link Resource} pointing to the requested file inside the sandbox.
-     *
-     * @param relativePath file path relative to the sandbox root
-     * @return a readable Resource for streaming
-     * @throws FileNotFoundException if the file does not exist or is a directory
-     */
     public Resource download(String relativePath) {
+        return downloadInternal(relativePath, null, null);
+    }
+
+    public Resource download(String relativePath, Long userId, String sourceIp) {
+        return downloadInternal(relativePath, userId, sourceIp);
+    }
+
+    private Resource downloadInternal(String relativePath, Long userId, String sourceIp) {
+        rejectHiddenPath(relativePath);
         Path file = sandbox.resolve(relativePath);
+        sandbox.validateForOperation(file);
 
         if (Files.isDirectory(file)) {
-            throw new IllegalArgumentException("Cannot download a directory: " + relativePath);
+            throw new IllegalArgumentException("Cannot download a directory");
         }
         if (!Files.exists(file)) {
             throw new FileNotFoundException("File not found: " + relativePath);
         }
 
         try {
-            return new UrlResource(file.toUri());
+            Resource resource = new UrlResource(file.toUri());
+            audit(userId, sourceIp, "FILE_DOWNLOAD", relativeTarget(file),
+                    Map.of("size", Files.size(file)));
+            return resource;
         } catch (IOException e) {
-            throw new RuntimeException("Failed to open file: " + relativePath, e);
+            throw new RuntimeException("Failed to open file", e);
         }
     }
 
     // ── Rename ───────────────────────────────────────────────────────────────
 
-    /**
-     * Rename (or move) a file or directory.
-     *
-     * @param from source path relative to the sandbox root
-     * @param to destination path relative to the sandbox root
-     * @return the renamed entry's info
-     */
     public FileInfo rename(String from, String to) {
+        return renameInternal(from, to, null, null);
+    }
+
+    public FileInfo rename(String from, String to, Long userId, String sourceIp) {
+        return renameInternal(from, to, userId, sourceIp);
+    }
+
+    private FileInfo renameInternal(String from, String to, Long userId, String sourceIp) {
         if (from == null || from.isBlank() || to == null || to.isBlank()) {
             throw new IllegalArgumentException("Source and destination must not be empty");
         }
         if (from.equals(to)) {
             throw new IllegalArgumentException("Source and destination must be different");
         }
+        rejectHiddenPath(from);
+        rejectHiddenPath(to);
+
         Path src = sandbox.resolve(from);
         Path dst = sandbox.resolve(to);
+        sandbox.validateForOperation(src);
+        sandbox.validateForOperation(dst);
 
         if (!Files.exists(src)) {
             throw new FileNotFoundException("Source not found: " + from);
@@ -195,25 +238,30 @@ public class FileService {
 
         try {
             Files.move(src, dst, StandardCopyOption.REPLACE_EXISTING);
-            log.info("[FileService] Renamed {} -> {}", src, dst);
+            log.info("[FileService] Renamed {} -> {}", relativeTarget(src), relativeTarget(dst));
+            audit(userId, sourceIp, "FILE_RENAME", relativeTarget(dst),
+                    Map.of("from", relativeTarget(src)));
             return FileInfo.from(Path.of(sandbox.getRootPath()), dst);
         } catch (IOException e) {
-            log.error("Failed to rename {} -> {}: {}", from, to, e.getMessage());
+            log.error("Failed to rename: {}", e.getMessage());
             throw new RuntimeException("Failed to rename file", e);
         }
     }
 
     // ── Delete ────────────────────────────────────────────────────────────────
 
-    /**
-     * Delete a file or directory. If the path is a non-empty directory,
-     * deletion fails with a descriptive message.
-     *
-     * @param relativePath path relative to the sandbox root
-     * @param recursive if true, delete directories with contents
-     */
     public void delete(String relativePath, boolean recursive) {
+        deleteInternal(relativePath, recursive, null, null);
+    }
+
+    public void delete(String relativePath, boolean recursive, Long userId, String sourceIp) {
+        deleteInternal(relativePath, recursive, userId, sourceIp);
+    }
+
+    private void deleteInternal(String relativePath, boolean recursive, Long userId, String sourceIp) {
+        rejectHiddenPath(relativePath);
         Path target = sandbox.resolve(relativePath);
+        sandbox.validateForOperation(target);
 
         if (!Files.exists(target)) {
             throw new FileNotFoundException("Not found: " + relativePath);
@@ -236,16 +284,17 @@ public class FileService {
             } else {
                 Files.delete(target);
             }
-            log.info("[FileService] Deleted {} (recursive={})", target, recursive);
+            log.info("[FileService] Deleted {} (recursive={})", relativeTarget(target), recursive);
+            audit(userId, sourceIp, "FILE_DELETE", relativeTarget(target),
+                    Map.of("recursive", recursive));
         } catch (IOException e) {
-            log.error("Failed to delete {}: {}", relativePath, e.getMessage());
-            throw new RuntimeException("Failed to delete: " + relativePath, e);
+            log.error("Failed to delete: {}", e.getMessage());
+            throw new RuntimeException("Failed to delete", e);
         }
     }
 
     // ── Stats ────────────────────────────────────────────────────────────────
 
-    /** Return total &amp; used bytes of the sandbox root. */
     public StorageStats storageStats() {
         try {
             Path root = Path.of(sandbox.getRootPath());
@@ -261,33 +310,99 @@ public class FileService {
 
     public record StorageStats(long totalBytes, long usedBytes) {}
 
-    // ── Helpers ──────────────────────────────────────────────────────────────
+    // ── Security helpers ─────────────────────────────────────────────────────
 
-    private void deleteRecursively(Path dir) throws IOException {
-        try (Stream<Path> walk = Files.walk(dir)) {
-            walk.sorted(Comparator.reverseOrder())
-                    .forEach(p -> {
-                        try { Files.delete(p); } catch (IOException e) { /* logged below */ }
-                    });
+    private void rejectHiddenPath(String path) {
+        if (path == null || path.isBlank()) {
+            return;
+        }
+        for (String segment : path.replace('\\', '/').split("/")) {
+            if (isHiddenName(segment)) {
+                throw new HiddenFileAccessException();
+            }
         }
     }
 
-    /**
-     * Strip any path components from a user-supplied filename.
-     * "Uploads/../../etc/passwd" → "etc/passwd" → "passwd"
-     * "..htaccess" → "htaccess"
-     * Empty after sanitization → "upload" with timestamp.
-     */
+    private boolean isHiddenName(String name) {
+        return name != null && !name.isEmpty() && name.startsWith(".");
+    }
+
+    private void validateExtension(String filename) {
+        String extension = extensionOf(filename);
+        if (!allowedExtensions.isEmpty()) {
+            if (extension.isEmpty() || !allowedExtensions.contains(extension)) {
+                throw new FileTypeNotAllowedException(extension.isEmpty() ? "(none)" : "." + extension);
+            }
+            return;
+        }
+        if (DEFAULT_BLOCKED_EXTENSIONS.contains(extension)) {
+            throw new FileTypeNotAllowedException("." + extension);
+        }
+    }
+
+    private String extensionOf(String filename) {
+        int dot = filename.lastIndexOf('.');
+        if (dot <= 0 || dot == filename.length() - 1) {
+            return "";
+        }
+        return filename.substring(dot + 1).toLowerCase(Locale.ROOT);
+    }
+
+    private Set<String> parseExtensions(String configured) {
+        if (configured == null || configured.isBlank()) {
+            return Set.of();
+        }
+        return java.util.Arrays.stream(configured.split(","))
+                .map(String::trim)
+                .map(s -> s.startsWith(".") ? s.substring(1) : s)
+                .map(s -> s.toLowerCase(Locale.ROOT))
+                .filter(s -> !s.isBlank())
+                .collect(java.util.stream.Collectors.toUnmodifiableSet());
+    }
+
     private String sanitizeFilename(String original) {
         if (original == null) original = "upload";
-        // Take only the last path component, strip path separators
         String name = original;
         int lastSlash = Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\'));
         if (lastSlash >= 0) name = name.substring(lastSlash + 1);
-        // Reject empty
         if (name.isBlank()) name = "upload";
-        // Replace any remaining path separators (shouldn't happen but be safe)
-        name = name.replaceAll("[/\\\\]", "_");
-        return name;
+        return name.replaceAll("[/\\\\]", "_");
+    }
+
+    private String relativeTarget(Path path) {
+        Path root = Path.of(sandbox.getRootPath()).toAbsolutePath().normalize();
+        Path normalized = path.toAbsolutePath().normalize();
+        if (!normalized.startsWith(root)) {
+            return "<invalid>";
+        }
+        String value = root.relativize(normalized).toString().replace('\\', '/');
+        return value.isEmpty() ? "." : value;
+    }
+
+    private void deleteRecursively(Path dir) throws IOException {
+        try (Stream<Path> walk = Files.walk(dir)) {
+            walk.sorted(Comparator.reverseOrder()).forEach(p -> {
+                try {
+                    Files.delete(p);
+                } catch (IOException e) {
+                    throw new FileDeleteRuntimeException(e);
+                }
+            });
+        } catch (FileDeleteRuntimeException e) {
+            throw e.cause;
+        }
+    }
+
+    private void audit(Long userId, String sourceIp, String action, String target,
+                       Map<String, Object> metadata) {
+        if (auditLogService != null) {
+            auditLogService.record(userId, sourceIp, action, target, "success",
+                    metadata == null ? new LinkedHashMap<>() : metadata);
+        }
+    }
+
+    private static class FileDeleteRuntimeException extends RuntimeException {
+        private final IOException cause;
+        private FileDeleteRuntimeException(IOException cause) { this.cause = cause; }
     }
 }
