@@ -12,6 +12,10 @@ import org.springframework.mock.web.MockMultipartFile;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermission;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -82,20 +86,45 @@ class FileServiceSecurityTest {
     @Test
     void writesAuditEventWithUserActionTargetAndTimestamp() throws Exception {
         service.upload("", multipart("audit.txt", "hello"), 42L, "127.0.0.1");
+        service.createDirectory("audit-dir", 42L, "127.0.0.1");
         service.rename("audit.txt", "renamed.txt", 42L, "127.0.0.1");
         service.download("renamed.txt", 42L, "127.0.0.1");
         service.delete("renamed.txt", false, 42L, "127.0.0.1");
 
         String auditLog = Files.readString(audit.getAuditFile());
         assertTrue(auditLog.contains("\"userId\":42"));
+        assertTrue(auditLog.contains("\"sourceIp\":\"127.0.0.1\""));
         assertTrue(auditLog.contains("\"action\":\"FILE_UPLOAD\""));
+        assertTrue(auditLog.contains("\"action\":\"FILE_CREATE_DIR\""));
         assertTrue(auditLog.contains("\"action\":\"FILE_RENAME\""));
         assertTrue(auditLog.contains("\"action\":\"FILE_DOWNLOAD\""));
         assertTrue(auditLog.contains("\"action\":\"FILE_DELETE\""));
         assertTrue(auditLog.contains("\"target\":\"audit.txt\""));
+        assertTrue(auditLog.contains("\"target\":\"audit-dir\""));
         assertTrue(auditLog.contains("\"target\":\"renamed.txt\""));
         assertTrue(auditLog.contains("\"result\":\"success\""));
         assertTrue(auditLog.contains("\"timestamp\":\""));
+    }
+
+    @Test
+    void auditFileUsesOwnerOnlyPermissionsWhenPosixIsAvailable() throws Exception {
+        service.upload("", multipart("permissions.txt", "audit"), 7L, "127.0.0.1");
+
+        try {
+            Set<PosixFilePermission> permissions = Files.getPosixFilePermissions(audit.getAuditFile());
+            assertEquals(Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE), permissions);
+        } catch (UnsupportedOperationException ignored) {
+            // Non-POSIX filesystems are supported by the audit service.
+        }
+    }
+
+    @Test
+    void auditRecordIsStructuredJsonLines() throws Exception {
+        service.upload("", multipart("structured.txt", "audit"), 9L, "10.0.0.2");
+
+        List<String> lines = Files.readAllLines(audit.getAuditFile());
+        assertEquals(1, lines.size());
+        assertDoesNotThrow(() -> new com.fasterxml.jackson.databind.ObjectMapper().readTree(lines.get(0)));
     }
 
     @Test
@@ -134,6 +163,13 @@ class FileServiceSecurityTest {
             Files.deleteIfExists(outside.resolve("file.txt"));
             Files.deleteIfExists(outside);
         }
+    }
+
+    @Test
+    void preservesTraversalExceptionPrecedenceForDotDot() {
+        assertThrows(PathTraversalException.class, () -> service.download("../outside.txt"));
+        assertThrows(PathTraversalException.class, () -> service.delete("../outside.txt", false));
+        assertThrows(PathTraversalException.class, () -> service.rename("../outside.txt", "safe.txt"));
     }
 
     private MockMultipartFile multipart(String filename, String content) {
