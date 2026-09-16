@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { appsApi } from './api'
+import { appsApi, type InstallOverrides } from './api'
 
 /**
  * Fetches the full app catalog. Refetches every 5 min so the install screen
@@ -37,7 +37,7 @@ export function useInstalledApps() {
 export function useInstallApp() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (req: { appId: string; overrides?: any }) => appsApi.install(req),
+    mutationFn: (req: { appId: string; overrides?: InstallOverrides }) => appsApi.install(req),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['apps', 'installed'] })
       qc.invalidateQueries({ queryKey: ['docker', 'containers'] })
