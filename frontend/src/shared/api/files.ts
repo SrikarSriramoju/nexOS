@@ -30,7 +30,8 @@ export const filesApi = {
     return apiClient.post<FileInfo>('/api/files/upload', formData)
   },
 
-  download: (path: string) => `/api/files/download?path=${encodeURIComponent(path)}`,
+  download: (path: string) =>
+    apiClient.getBlob(`/api/files/download?path=${encodeURIComponent(path)}`),
 
   move: (body: { from: string; to: string }) =>
     apiClient.post<FileInfo>('/api/files/move', body),
