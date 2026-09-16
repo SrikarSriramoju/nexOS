@@ -1,5 +1,6 @@
 package com.nexos.auth;
 
+import com.nexos.auth.model.ChangePasswordRequest;
 import com.nexos.auth.model.LoginRequest;
 import com.nexos.auth.model.LoginResponse;
 import com.nexos.auth.model.UserInfo;
@@ -22,7 +23,7 @@ public class AuthController {
     private final SessionService sessionService;
 
     @PostMapping("/login")
-    public ResponseEntity<?> login(@RequestBody LoginRequest request, HttpServletResponse response) {
+    public ResponseEntity<?> login(@RequestBody LoginRequest request, HttpServletRequest httpRequest, HttpServletResponse response) {
         var userOpt = userService.findByUsername(request.username());
         if (userOpt.isEmpty()) {
             return ResponseEntity.status(401).body(Map.of("error", "Invalid credentials"));
@@ -34,61 +35,46 @@ public class AuthController {
         }
 
         String accessToken = jwtService.generateAccessToken(user);
-        SessionService.SessionResult result = sessionService.createSession(user, null, null);
+        SessionService.SessionResult result = sessionService.createSession(
+                user,
+                httpRequest.getHeader("User-Agent"),
+                httpRequest.getRemoteAddr()
+        );
 
-        Cookie refreshCookie = new Cookie("refresh_token", result.refreshToken());
-        refreshCookie.setHttpOnly(true);
-        refreshCookie.setSecure(true);
-        refreshCookie.setPath("/");
-        refreshCookie.setMaxAge((int) (jwtService.getAccessTokenTtlSeconds() * 24 * 30));
-        refreshCookie.setAttribute("SameSite", "Strict");
-        response.addCookie(refreshCookie);
-
+        addRefreshCookie(response, result.refreshToken(), httpRequest, (int) (jwtService.getAccessTokenTtlSeconds() * 24 * 30));
         userService.updateLastLogin(user);
 
         return ResponseEntity.ok(new LoginResponse(user.getId(), user.getUsername(), user.getRole(), accessToken));
     }
 
     @PostMapping("/refresh")
-    public ResponseEntity<?> refresh(HttpServletRequest request) {
-        String refreshToken = null;
-        if (request.getCookies() != null) {
-            for (Cookie cookie : request.getCookies()) {
-                if ("refresh_token".equals(cookie.getName())) {
-                    refreshToken = cookie.getValue();
-                    break;
-                }
-            }
-        }
-
+    public ResponseEntity<?> refresh(HttpServletRequest request, HttpServletResponse response) {
+        String refreshToken = getRefreshToken(request);
         if (refreshToken == null) {
             return ResponseEntity.status(401).body(Map.of("error", "Refresh token not found"));
         }
 
-        return sessionService.refreshAccessToken(refreshToken, null, null)
-                .map(token -> ResponseEntity.ok(Map.of("accessToken", token)))
+        return sessionService.refreshAccessToken(
+                        refreshToken,
+                        request.getHeader("User-Agent"),
+                        request.getRemoteAddr()
+                )
+                .map(result -> {
+                    addRefreshCookie(response, result.refreshToken(), request,
+                            (int) (jwtService.getAccessTokenTtlSeconds() * 24 * 30));
+                    return ResponseEntity.ok(Map.of("accessToken", result.accessToken()));
+                })
                 .orElse(ResponseEntity.status(401).body(Map.of("error", "Invalid or expired refresh token")));
     }
 
     @PostMapping("/logout")
     public ResponseEntity<?> logout(HttpServletRequest request, HttpServletResponse response) {
-        Cookie cookie = new Cookie("refresh_token", "");
-        cookie.setHttpOnly(true);
-        cookie.setSecure(true);
-        cookie.setPath("/");
-        cookie.setMaxAge(0);
-        cookie.setAttribute("SameSite", "Strict");
-        response.addCookie(cookie);
-
-        if (request.getCookies() != null) {
-            for (Cookie c : request.getCookies()) {
-                if ("refresh_token".equals(c.getName())) {
-                    sessionService.revokeSession(c.getValue());
-                    break;
-                }
-            }
+        String refreshToken = getRefreshToken(request);
+        if (refreshToken != null) {
+            sessionService.revokeSession(refreshToken);
         }
 
+        addRefreshCookie(response, "", request, 0);
         return ResponseEntity.ok(Map.of("message", "Logged out"));
     }
 
@@ -104,10 +90,49 @@ public class AuthController {
             return ResponseEntity.status(401).body(Map.of("error", "Token expired or invalid"));
         }
 
-        Long userId = jwtService.getUserIdFromToken(token);
         var userOpt = userService.findByUsername(jwtService.getUsernameFromToken(token));
-
-        return userOpt.<ResponseEntity<?>>map(user -> ResponseEntity.ok(new UserInfo(user.getId(), user.getUsername(), user.getRole())))
+        return userOpt.<ResponseEntity<?>>map(user ->
+                        ResponseEntity.ok(new UserInfo(user.getId(), user.getUsername(), user.getRole())))
                 .orElse(ResponseEntity.status(401).body(Map.of("error", "User not found")));
+    }
+
+    @PostMapping("/change-password")
+    public ResponseEntity<?> changePassword(@RequestBody ChangePasswordRequest request, HttpServletRequest httpRequest) {
+        String username = getAuthenticatedUsername(httpRequest);
+        if (username == null) {
+            return ResponseEntity.status(401).body(Map.of("error", "Not authenticated"));
+        }
+
+        try {
+            userService.changePassword(username, request.currentPassword(), request.newPassword());
+            return ResponseEntity.ok(Map.of("message", "Password changed; please log in again"));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+        }
+    }
+
+    private String getAuthenticatedUsername(HttpServletRequest request) {
+        String authHeader = request.getHeader("Authorization");
+        if (authHeader == null || !authHeader.startsWith("Bearer ")) return null;
+        String token = authHeader.substring(7);
+        return jwtService.validateToken(token) ? jwtService.getUsernameFromToken(token) : null;
+    }
+
+    private String getRefreshToken(HttpServletRequest request) {
+        if (request.getCookies() == null) return null;
+        for (Cookie cookie : request.getCookies()) {
+            if ("refresh_token".equals(cookie.getName())) return cookie.getValue();
+        }
+        return null;
+    }
+
+    private void addRefreshCookie(HttpServletResponse response, String value, HttpServletRequest request, int maxAge) {
+        Cookie cookie = new Cookie("refresh_token", value);
+        cookie.setHttpOnly(true);
+        cookie.setSecure(request.isSecure());
+        cookie.setPath("/");
+        cookie.setMaxAge(maxAge);
+        cookie.setAttribute("SameSite", "Strict");
+        response.addCookie(cookie);
     }
 }
