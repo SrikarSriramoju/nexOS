@@ -8,7 +8,7 @@ function formatBytes(bytes: number): string {
   const k = 1024
   const sizes = ['B', 'KB', 'MB', 'GB', 'TB']
   const i = Math.floor(Math.log(bytes) / Math.log(k))
-  return `${(bytes / Math.pow(bytes, i)).toFixed(1)} ${sizes[i]}`
+  return `${(bytes / Math.pow(k, i)).toFixed(1)} ${sizes[i]}`
 }
 
 function formatDate(iso: string): string {
@@ -88,7 +88,12 @@ export function FilesPage() {
     if (!name || createFolderMutation.isPending) return
     const target = path === '/' ? '' : path
     const folderPath = target ? `${target}/${name}` : name
-    await createFolderMutation.mutateAsync(folderPath).then(() => setFolderName('')).catch(() => undefined)
+    try {
+      await createFolderMutation.mutateAsync(folderPath)
+      setFolderName('')
+    } catch {
+      // Mutation error is rendered below.
+    }
   }, [folderName, path, createFolderMutation])
 
   const handleDelete = useCallback(() => {
@@ -115,15 +120,19 @@ export function FilesPage() {
   }, [renaming, renameValue, renameMutation])
 
   const handleDownload = useCallback(async (filePath: string) => {
-    const blob = await filesApi.download(filePath)
-    const url = URL.createObjectURL(blob)
-    const anchor = document.createElement('a')
-    anchor.href = url
-    anchor.download = filePath.split('/').pop() || 'download'
-    document.body.appendChild(anchor)
-    anchor.click()
-    anchor.remove()
-    URL.revokeObjectURL(url)
+    try {
+      const blob = await filesApi.download(filePath)
+      const url = URL.createObjectURL(blob)
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = filePath.split('/').pop() || 'download'
+      document.body.appendChild(anchor)
+      anchor.click()
+      anchor.remove()
+      URL.revokeObjectURL(url)
+    } catch (error) {
+      console.error('File download failed:', error)
+    }
   }, [])
 
   const directories = files?.filter((f) => f.isDirectory) ?? []
