@@ -1,0 +1,12 @@
+# Go build artifacts
+nexos-agent
+*.test
+*.out
+
+# Coverage
+coverage.out
+coverage.html
+
+# Local development
+.env
+*.log
