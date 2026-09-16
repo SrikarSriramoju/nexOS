@@ -1,0 +1,255 @@
+# NexOS Documentation Guide
+
+> **Purpose of this file:** make the NexOS documentation unambiguous for humans and AI coding agents.
+>
+> **Important:** This file is a navigation/index document. It does not replace the architecture documents or the resumed-development plan.
+
+## 1. What NexOS Is
+
+NexOS is a lightweight, self-hosted Linux server management platform designed to provide a browser-based control plane for a single Linux server, including low-power hardware such as a Raspberry Pi.
+
+The intended product surface includes:
+
+- system dashboard and live telemetry
+- Docker container management
+- a CasaOS-style application catalog and installer
+- sandboxed file management under `/DATA`
+- storage and network administration
+- a secure browser terminal
+- security-hardened privileged operations through a narrow `nexos-agent`
+- future operational features such as monitoring history, backups, reverse proxy management, self-updates, and an AI operations assistant
+
+The core security boundary is:
+
+```text
+Browser
+   |
+   v
+Spring Boot API (unprivileged `nexos` user)
+   |                         \
+   |                          +--> Docker Engine API
+   |
+   +--> Unix socket
+          |
+          v
+     nexos-agent (root, local Unix socket only)
+          |
+          v
+       Linux OS
+```
+
+Spring Boot must **not** become the root process for convenience. Root-capable operations are isolated behind the small, explicitly defined agent interface.
+
+## 2. Documentation Authority Model
+
+NexOS currently has two documentation layers with different responsibilities.
+
+### Layer A — `architectures/`: product design authority
+
+`architectures/` describes **what NexOS is supposed to be and how it is supposed to be designed**.
+
+Use these documents when making architectural, security, UI/UX, API-boundary, technology, or long-term design decisions.
+
+| Document | Responsibility |
+|---|---|
+| `architectures/README.md` | Architecture index, system overview, original product build order |
+| `architectures/UI_UX_Design.md` | Product visual direction and UI/UX principles |
+| `architectures/01-frontend-ui-design.md` | Screen inventory, layout, components, visual tokens, accessibility |
+| `architectures/02-frontend-architecture.md` | React structure, routing, data flow, state management |
+| `architectures/03-backend-architecture.md` | Spring Boot modules, service boundaries, APIs, database, errors |
+| `architectures/04-linux-bridge-architecture.md` | Linux boundary and privileged-agent security model |
+| `architectures/05-docker-integration-architecture.md` | Docker Engine integration and App Store design |
+| `architectures/06-web-terminal-architecture.md` | xterm.js, WebSocket, PTY and terminal security |
+| `architectures/07-security-architecture.md` | Security authority, threat model, RBAC, hardening gate |
+| `architectures/08-additional-architectures.md` | Future observability, backup, notifications, updates, reverse proxy, AI |
+| `architectures/Development_WorkFlow.md` | Original AI-oriented construction workflow |
+
+### Layer B — `project_analysis/`: recovery and implementation authority
+
+`project_analysis/` was created after development had been paused. It records the **observed state of the existing codebase**, identified bugs, missing functionality, implementation tasks, and a resumed-development phase plan.
+
+Use these documents when answering:
+
+- Where did development stop?
+- What already exists in code?
+- What is broken or incomplete?
+- What should be implemented next from the current repository state?
+- What task documents explain a specific unfinished workstream?
+
+The central resumed-development roadmap is:
+
+`project_analysis/Complete_Phases_and_Summerized.md`
+
+The task index is:
+
+`project_analysis/README.md`
+
+The individual task files (`task-01` through `task-08`) provide implementation-level bug analysis and checklists.
+
+## 3. Two Different Meanings of “Phase”
+
+This is the most important clarification in the repository.
+
+### Original architecture phases
+
+The documents in `architectures/` describe the **original planned construction sequence**:
+
+1. Auth + Dashboard shell
+2. Docker container management
+3. App Store + installer
+4. File manager
+5. Storage management
+6. Web terminal
+7. Network management
+8. Security hardening
+9. AI ops assistant
+
+These numbers describe the **product's original intended evolution**.
+
+### Resumed-development phases
+
+`project_analysis/Complete_Phases_and_Summerized.md` defines a second sequence that starts from the **actual interrupted repository state**.
+
+Its phases are recovery phases, not a replacement history of the original roadmap:
+
+0. Stabilize and freeze current baseline
+1. Complete File Manager
+2. Fix auth/session correctness
+3. File-service hardening and audit foundation
+4. Enable System / Storage / Network / Settings
+5. Build `nexos-agent`
+6. Build Web Terminal
+7. Agent-backed Storage and Network management
+8. Docker/App Store hardening
+9. Monitoring, observability, notifications, backups
+10. Production security hardening gate
+11. Reverse proxy, updates, self-management
+12. AI ops assistant
+
+Therefore:
+
+> **Do not interpret resumed-development Phase 0 as original architecture Phase 0.**
+>
+> NexOS already contains substantial implementation from the earlier build. The resumed phases are a repair/continuation plan built around the repository's real current state.
+
+## 4. Current Repository State
+
+The repository had reached the App Store stage before work was paused. The recovery analysis reports these areas as implemented or mostly implemented:
+
+- Spring Boot backend and React frontend
+- authentication/setup/session infrastructure
+- dashboard and system telemetry
+- Docker container operations
+- App Store catalog and installer
+- `/DATA` file-manager backend/frontend work
+- `PathSandbox`
+- frontend build integrated into Spring Boot static resources
+- CI workflow present in the repository
+
+The recovery analysis also identifies unfinished or risky areas, including:
+
+- File Manager contract/reliability work
+- auth refresh-cookie and refresh-token correctness
+- file-service security/audit hardening
+- System / Storage / Network / Settings UI
+- privileged `nexos-agent`
+- Web Terminal
+- additional security hardening
+
+For the detailed code-level findings, use `project_analysis/project-analysis.md` and the task files.
+
+## 5. What Each Directory Means
+
+```text
+nexOS/
+│
+├── architectures/                 # DESIGN — how the finished product should work
+│   ├── README.md
+│   ├── UI_UX_Design.md
+│   ├── 01-frontend-ui-design.md
+│   ├── 02-frontend-architecture.md
+│   ├── 03-backend-architecture.md
+│   ├── 04-linux-bridge-architecture.md
+│   ├── 05-docker-integration-architecture.md
+│   ├── 06-web-terminal-architecture.md
+│   ├── 07-security-architecture.md
+│   ├── 08-additional-architectures.md
+│   └── Development_WorkFlow.md
+│
+├── project_analysis/              # RECOVERY — what exists, what's broken, what remains
+│   ├── README.md                   # task index and dependency map
+│   ├── project-analysis.md         # detailed repository audit
+│   ├── Complete_Phases_and_Summerized.md
+│   └── task-*.md                   # implementation workstreams
+│
+├── backend/                        # Spring Boot application
+├── frontend/                       # React application
+├── agent/                          # nexos-agent implementation
+└── DOCUMENTATION.md               # this map / starting point
+```
+
+## 6. Recommended Reading Order
+
+### When you are new to NexOS
+
+1. `DOCUMENTATION.md` — this file
+2. `architectures/README.md` — product overview
+3. `architectures/UI_UX_Design.md` — product experience
+4. `architectures/01` → `08` — detailed technical architecture
+5. `project_analysis/Complete_Phases_and_Summerized.md` — resumed roadmap
+6. `project_analysis/README.md` — task dependency map
+7. Relevant `task-*.md` — only for the work being implemented
+
+### When continuing development from the current repository
+
+1. `DOCUMENTATION.md`
+2. `project_analysis/Complete_Phases_and_Summerized.md`
+3. The current phase's task file(s)
+4. Relevant `architectures/` documents
+5. Existing source code and tests
+
+This order prevents a common failure mode: following the original architecture sequence as though the repository were empty, or following task documents without checking the architectural contracts.
+
+## 7. Rules for AI Coding Agents
+
+Before changing code:
+
+1. Determine whether the request is about **product design**, **current implementation state**, or **a concrete task**.
+2. For design questions, consult `architectures/` first.
+3. For current-state questions, consult `project_analysis/` first.
+4. For implementation work, read both the relevant architecture document and the relevant task document.
+5. Never assume a `project_analysis` checklist is already completed merely because it is written there. Verify against the current source tree, tests, commits, and build status.
+6. Never reinterpret the original architecture phase numbers as the resumed-development phase numbers.
+7. Treat `architectures/07-security-architecture.md` as the security authority when documents conflict.
+8. Preserve the central privilege boundary: browser → unprivileged Spring Boot → narrow local `nexos-agent` for root operations.
+9. Prefer incremental, testable changes that do not silently rewrite existing completed functionality.
+10. Update the relevant current-state/resumed-development documentation when a phase is genuinely completed.
+
+## 8. Definition of Completion
+
+A resumed-development phase is not complete merely because code was written.
+
+A phase is complete when:
+
+- its documented implementation requirements are satisfied,
+- relevant automated tests/builds pass,
+- important manual or integration checks are performed where required,
+- security constraints are verified,
+- the repository state is recorded accurately, and
+- the next phase can start without relying on undocumented assumptions.
+
+## 9. Current Next-Step Rule
+
+At any point, the single source for **what to do next from the interrupted repository state** is:
+
+`project_analysis/Complete_Phases_and_Summerized.md`
+
+The source for **how that functionality should be architected** is:
+
+`architectures/`
+
+The source for **how to perform a particular workstream** is:
+
+`project_analysis/task-*.md`
+
+That separation is intentional and should be maintained as NexOS evolves.
