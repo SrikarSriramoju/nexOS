@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -146,5 +145,3 @@ func writeResponse(encoder *json.Encoder, response Response) {
 		slog.Error("response write failed", "error", err)
 	}
 }
-
-var _ = fmt.Sprintf
