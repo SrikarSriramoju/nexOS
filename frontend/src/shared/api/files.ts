@@ -23,7 +23,7 @@ export const filesApi = {
   createFolder: (path: string) =>
     apiClient.post<FileInfo>('/api/files/folder', { path }),
 
-  upload: ({ file, relativePath = '' }: { file: File; relativePath?: string }) => {
+  upload: (file: File, relativePath = '') => {
     const formData = new FormData()
     formData.append('file', file)
     formData.append('relativePath', relativePath)
