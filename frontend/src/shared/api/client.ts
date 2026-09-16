@@ -15,17 +15,14 @@ async function request<T>(
   options: RequestInit = {}
 ): Promise<T> {
   const accessToken = useAuthStore.getState().getAccessToken()
-
-  // FormData bodies must NOT set Content-Type — the browser must add the
-  // multipart boundary itself. JSON bodies get application/json.
   const isFormData = options.body instanceof FormData
   let headers: Record<string, string> = isFormData
     ? {}
     : { 'Content-Type': 'application/json' }
   headers = { ...headers, ...(options.headers as Record<string, string> || {}) }
 
-  if (accessToken) {
-    headers['Authorization'] = `Bearer ${accessToken}`
+  if (accessToken && !headers.Authorization) {
+    headers.Authorization = `Bearer ${accessToken}`
   }
 
   const response = await fetch(path, {
@@ -47,7 +44,7 @@ async function requestBlob(path: string): Promise<Blob> {
   const headers: Record<string, string> = {}
 
   if (accessToken) {
-    headers['Authorization'] = `Bearer ${accessToken}`
+    headers.Authorization = `Bearer ${accessToken}`
   }
 
   const response = await fetch(path, {
@@ -66,6 +63,8 @@ async function requestBlob(path: string): Promise<Blob> {
 
 export const apiClient = {
   get: <T>(path: string) => request<T>(path),
+  getWithToken: <T>(path: string, accessToken: string) =>
+    request<T>(path, { headers: { Authorization: `Bearer ${accessToken}` } }),
   post: <T>(path: string, body?: unknown) =>
     request<T>(path, {
       method: 'POST',
