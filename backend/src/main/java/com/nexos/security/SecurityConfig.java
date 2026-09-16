@@ -30,7 +30,8 @@ public class SecurityConfig {
                 .cors(cors -> cors.configurationSource(corsConfigurationSource()))
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers("/api/auth/**", "/api/setup/**", "/ws/**", "/health", "/actuator/**").permitAll()
+                        .requestMatchers("/api/auth/**", "/api/setup/**", "/ws/**", "/health", "/actuator/**",
+                                "/", "/index.html", "/favicon.ico", "/assets/**", "/manifest.json", "/robots.txt").permitAll()
                         .anyRequest().authenticated()
                 )
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);

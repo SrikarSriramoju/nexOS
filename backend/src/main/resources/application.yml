@@ -1,6 +1,6 @@
 nexos:
   filesystem:
-    root: /DATA
+    root: /home/srikar/.nexosData
   metrics:
     interval-ms: 1000
   registry:
@@ -24,7 +24,7 @@ spring:
   application:
     name: nexos-backend
   datasource:
-    url: jdbc:sqlite:/DATA/nexos.db?journal_mode=WAL
+    url: jdbc:sqlite:/home/srikar/Projects/nexOS/backend/src/main/resources/nexos.db?journal_mode=WAL
     driver-class-name: org.sqlite.JDBC
   jpa:
     hibernate:
@@ -36,6 +36,10 @@ spring:
   web:
     resources:
       static-locations: classpath:/static/
+  servlet:
+    multipart:
+      max-file-size: 100MB
+      max-request-size: 100MB
 
 logging:
   level:
