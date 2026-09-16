@@ -25,16 +25,11 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Stream;
 
-/**
- * Sandboxed file operations for the NexOS file manager.
- *
- * <p>Every user-controlled path passes through PathSandbox. Hidden paths and
- * risky uploads are rejected consistently, uploads are size-limited, and file
- * operations are written to the append-only audit trail.
- */
+/** Sandboxed file operations with security policy and audit logging. */
 @Service
 public class FileService {
 
@@ -65,15 +60,12 @@ public class FileService {
         this.auditLogService = auditLogService;
         this.maxUploadBytes = Math.multiplyExact(Math.max(1, maxUploadSizeMb), 1024L * 1024L);
         this.allowedExtensions = parseExtensions(allowedExtensions);
-
         try {
             Files.createDirectories(Path.of(sandbox.getRootPath()));
         } catch (IOException e) {
             log.warn("Could not create sandbox root: {}", e.getMessage());
         }
     }
-
-    // ── List ─────────────────────────────────────────────────────────────────
 
     public List<FileInfo> list(String relativePath) {
         Path root = Path.of(sandbox.getRootPath());
@@ -83,20 +75,15 @@ public class FileService {
         } else {
             rejectHiddenPath(relativePath);
             dir = sandbox.resolve(relativePath);
-            if (Files.notExists(dir)) {
-                throw new FileNotFoundException("Path not found: " + relativePath);
-            }
-            if (!Files.isDirectory(dir)) {
-                throw new IllegalArgumentException("Not a directory: " + relativePath);
-            }
+            if (Files.notExists(dir)) throw new FileNotFoundException("Path not found: " + relativePath);
+            if (!Files.isDirectory(dir)) throw new IllegalArgumentException("Not a directory: " + relativePath);
             sandbox.validateForOperation(dir);
         }
 
         try (Stream<Path> stream = Files.list(dir)) {
             return stream
                     .filter(p -> !isHiddenName(p.getFileName().toString()))
-                    .sorted(Comparator
-                            .comparing((Path p) -> !Files.isDirectory(p))
+                    .sorted(Comparator.comparing((Path p) -> !Files.isDirectory(p))
                             .thenComparing(p -> p.getFileName().toString().toLowerCase(Locale.ROOT)))
                     .map(p -> FileInfo.from(root, p))
                     .toList();
@@ -106,20 +93,14 @@ public class FileService {
         }
     }
 
-    // ── Create directory ─────────────────────────────────────────────────────
-
     public FileInfo createDirectory(String relativePath) {
-        if (relativePath == null || relativePath.isBlank()) {
-            throw new IllegalArgumentException("Directory name must not be empty");
-        }
+        if (relativePath == null || relativePath.isBlank()) throw new IllegalArgumentException("Directory name must not be empty");
         rejectHiddenPath(relativePath);
         Path dir = sandbox.resolve(relativePath);
         sandbox.validateForOperation(dir);
-
         try {
             Files.createDirectories(dir);
             log.info("[FileService] Created directory: {}", relativeTarget(dir));
-            audit(null, null, "FILE_CREATE_DIR", relativeTarget(dir), null);
             return FileInfo.from(Path.of(sandbox.getRootPath()), dir);
         } catch (IOException e) {
             log.error("Failed to create directory: {}", e.getMessage());
@@ -133,8 +114,6 @@ public class FileService {
         return result;
     }
 
-    // ── Upload ────────────────────────────────────────────────────────────────
-
     public FileInfo upload(String relativePath, MultipartFile file) {
         return uploadInternal(relativePath, file, null, null);
     }
@@ -144,21 +123,16 @@ public class FileService {
     }
 
     private FileInfo uploadInternal(String relativePath, MultipartFile file, Long userId, String sourceIp) {
-        if (file == null || file.isEmpty()) {
-            throw new IllegalArgumentException("File must not be empty");
-        }
-        if (file.getSize() > maxUploadBytes) {
-            throw new FileTooLargeException(file.getSize(), maxUploadBytes);
-        }
+        if (file == null || file.isEmpty()) throw new IllegalArgumentException("File must not be empty");
+        if (file.getSize() > maxUploadBytes) throw new FileTooLargeException(file.getSize(), maxUploadBytes);
 
         String filename = sanitizeFilename(file.getOriginalFilename());
         rejectHiddenPath(filename);
         validateExtension(filename);
 
-        Path targetDir = (relativePath == null || relativePath.isBlank())
-                ? Path.of(sandbox.getRootPath())
-                : sandbox.resolve(relativePath);
         rejectHiddenPath(relativePath);
+        Path targetDir = (relativePath == null || relativePath.isBlank())
+                ? Path.of(sandbox.getRootPath()) : sandbox.resolve(relativePath);
         sandbox.validateForOperation(targetDir);
         Path targetFile = targetDir.resolve(filename).normalize();
         sandbox.validateForOperation(targetFile);
@@ -166,16 +140,13 @@ public class FileService {
         try (InputStream in = file.getInputStream()) {
             Files.copy(in, targetFile, StandardCopyOption.REPLACE_EXISTING);
             log.info("[FileService] Uploaded {}", relativeTarget(targetFile));
-            audit(userId, sourceIp, "FILE_UPLOAD", relativeTarget(targetFile),
-                    Map.of("size", file.getSize()));
+            audit(userId, sourceIp, "FILE_UPLOAD", relativeTarget(targetFile), Map.of("size", file.getSize()));
             return FileInfo.from(Path.of(sandbox.getRootPath()), targetFile);
         } catch (IOException e) {
             log.error("Failed to upload {}: {}", filename, e.getMessage());
             throw new RuntimeException("Failed to save file: " + filename, e);
         }
     }
-
-    // ── Download / read ──────────────────────────────────────────────────────
 
     public Resource download(String relativePath) {
         return downloadInternal(relativePath, null, null);
@@ -189,25 +160,16 @@ public class FileService {
         rejectHiddenPath(relativePath);
         Path file = sandbox.resolve(relativePath);
         sandbox.validateForOperation(file);
-
-        if (Files.isDirectory(file)) {
-            throw new IllegalArgumentException("Cannot download a directory");
-        }
-        if (!Files.exists(file)) {
-            throw new FileNotFoundException("File not found: " + relativePath);
-        }
-
+        if (Files.isDirectory(file)) throw new IllegalArgumentException("Cannot download a directory");
+        if (!Files.exists(file)) throw new FileNotFoundException("File not found: " + relativePath);
         try {
             Resource resource = new UrlResource(file.toUri());
-            audit(userId, sourceIp, "FILE_DOWNLOAD", relativeTarget(file),
-                    Map.of("size", Files.size(file)));
+            audit(userId, sourceIp, "FILE_DOWNLOAD", relativeTarget(file), Map.of("size", Files.size(file)));
             return resource;
         } catch (IOException e) {
             throw new RuntimeException("Failed to open file", e);
         }
     }
-
-    // ── Rename ───────────────────────────────────────────────────────────────
 
     public FileInfo rename(String from, String to) {
         return renameInternal(from, to, null, null);
@@ -218,37 +180,25 @@ public class FileService {
     }
 
     private FileInfo renameInternal(String from, String to, Long userId, String sourceIp) {
-        if (from == null || from.isBlank() || to == null || to.isBlank()) {
-            throw new IllegalArgumentException("Source and destination must not be empty");
-        }
-        if (from.equals(to)) {
-            throw new IllegalArgumentException("Source and destination must be different");
-        }
+        if (from == null || from.isBlank() || to == null || to.isBlank()) throw new IllegalArgumentException("Source and destination must not be empty");
+        if (from.equals(to)) throw new IllegalArgumentException("Source and destination must be different");
         rejectHiddenPath(from);
         rejectHiddenPath(to);
-
         Path src = sandbox.resolve(from);
         Path dst = sandbox.resolve(to);
         sandbox.validateForOperation(src);
         sandbox.validateForOperation(dst);
-
-        if (!Files.exists(src)) {
-            throw new FileNotFoundException("Source not found: " + from);
-        }
-
+        if (!Files.exists(src)) throw new FileNotFoundException("Source not found: " + from);
         try {
             Files.move(src, dst, StandardCopyOption.REPLACE_EXISTING);
             log.info("[FileService] Renamed {} -> {}", relativeTarget(src), relativeTarget(dst));
-            audit(userId, sourceIp, "FILE_RENAME", relativeTarget(dst),
-                    Map.of("from", relativeTarget(src)));
+            audit(userId, sourceIp, "FILE_RENAME", relativeTarget(dst), Map.of("from", relativeTarget(src)));
             return FileInfo.from(Path.of(sandbox.getRootPath()), dst);
         } catch (IOException e) {
             log.error("Failed to rename: {}", e.getMessage());
             throw new RuntimeException("Failed to rename file", e);
         }
     }
-
-    // ── Delete ────────────────────────────────────────────────────────────────
 
     public void delete(String relativePath, boolean recursive) {
         deleteInternal(relativePath, recursive, null, null);
@@ -262,45 +212,29 @@ public class FileService {
         rejectHiddenPath(relativePath);
         Path target = sandbox.resolve(relativePath);
         sandbox.validateForOperation(target);
-
-        if (!Files.exists(target)) {
-            throw new FileNotFoundException("Not found: " + relativePath);
-        }
-
+        if (!Files.exists(target)) throw new FileNotFoundException("Not found: " + relativePath);
         try {
             if (Files.isDirectory(target)) {
                 try (DirectoryStream<Path> ds = Files.newDirectoryStream(target)) {
-                    boolean hasEntries = ds.iterator().hasNext();
-                    if (hasEntries && !recursive) {
-                        throw new IllegalArgumentException(
-                                "Directory is not empty. Use recursive=true to delete it.");
-                    }
+                    if (ds.iterator().hasNext() && !recursive) throw new IllegalArgumentException("Directory is not empty. Use recursive=true to delete it.");
                 }
-                if (recursive) {
-                    deleteRecursively(target);
-                } else {
-                    Files.delete(target);
-                }
+                if (recursive) deleteRecursively(target); else Files.delete(target);
             } else {
                 Files.delete(target);
             }
             log.info("[FileService] Deleted {} (recursive={})", relativeTarget(target), recursive);
-            audit(userId, sourceIp, "FILE_DELETE", relativeTarget(target),
-                    Map.of("recursive", recursive));
+            audit(userId, sourceIp, "FILE_DELETE", relativeTarget(target), Map.of("recursive", recursive));
         } catch (IOException e) {
             log.error("Failed to delete: {}", e.getMessage());
             throw new RuntimeException("Failed to delete", e);
         }
     }
 
-    // ── Stats ────────────────────────────────────────────────────────────────
-
     public StorageStats storageStats() {
         try {
             Path root = Path.of(sandbox.getRootPath());
             java.nio.file.FileStore store = Files.getFileStore(root);
-            long total = store.getTotalSpace();
-            long free = store.getUnallocatedSpace();
+            long total = store.getTotalSpace(), free = store.getUnallocatedSpace();
             return new StorageStats(total, total - free);
         } catch (IOException e) {
             log.warn("Could not read storage stats: {}", e.getMessage());
@@ -310,16 +244,10 @@ public class FileService {
 
     public record StorageStats(long totalBytes, long usedBytes) {}
 
-    // ── Security helpers ─────────────────────────────────────────────────────
-
     private void rejectHiddenPath(String path) {
-        if (path == null || path.isBlank()) {
-            return;
-        }
+        if (path == null || path.isBlank()) return;
         for (String segment : path.replace('\\', '/').split("/")) {
-            if (isHiddenName(segment)) {
-                throw new HiddenFileAccessException();
-            }
+            if (isHiddenName(segment)) throw new HiddenFileAccessException();
         }
     }
 
@@ -335,28 +263,20 @@ public class FileService {
             }
             return;
         }
-        if (DEFAULT_BLOCKED_EXTENSIONS.contains(extension)) {
-            throw new FileTypeNotAllowedException("." + extension);
-        }
+        if (DEFAULT_BLOCKED_EXTENSIONS.contains(extension)) throw new FileTypeNotAllowedException("." + extension);
     }
 
     private String extensionOf(String filename) {
         int dot = filename.lastIndexOf('.');
-        if (dot <= 0 || dot == filename.length() - 1) {
-            return "";
-        }
+        if (dot <= 0 || dot == filename.length() - 1) return "";
         return filename.substring(dot + 1).toLowerCase(Locale.ROOT);
     }
 
     private Set<String> parseExtensions(String configured) {
-        if (configured == null || configured.isBlank()) {
-            return Set.of();
-        }
+        if (configured == null || configured.isBlank()) return Set.of();
         return java.util.Arrays.stream(configured.split(","))
-                .map(String::trim)
-                .map(s -> s.startsWith(".") ? s.substring(1) : s)
-                .map(s -> s.toLowerCase(Locale.ROOT))
-                .filter(s -> !s.isBlank())
+                .map(String::trim).map(s -> s.startsWith(".") ? s.substring(1) : s)
+                .map(s -> s.toLowerCase(Locale.ROOT)).filter(s -> !s.isBlank())
                 .collect(java.util.stream.Collectors.toUnmodifiableSet());
     }
 
@@ -372,9 +292,7 @@ public class FileService {
     private String relativeTarget(Path path) {
         Path root = Path.of(sandbox.getRootPath()).toAbsolutePath().normalize();
         Path normalized = path.toAbsolutePath().normalize();
-        if (!normalized.startsWith(root)) {
-            return "<invalid>";
-        }
+        if (!normalized.startsWith(root)) return "<invalid>";
         String value = root.relativize(normalized).toString().replace('\\', '/');
         return value.isEmpty() ? "." : value;
     }
@@ -382,23 +300,15 @@ public class FileService {
     private void deleteRecursively(Path dir) throws IOException {
         try (Stream<Path> walk = Files.walk(dir)) {
             walk.sorted(Comparator.reverseOrder()).forEach(p -> {
-                try {
-                    Files.delete(p);
-                } catch (IOException e) {
-                    throw new FileDeleteRuntimeException(e);
-                }
+                try { Files.delete(p); } catch (IOException e) { throw new FileDeleteRuntimeException(e); }
             });
         } catch (FileDeleteRuntimeException e) {
             throw e.cause;
         }
     }
 
-    private void audit(Long userId, String sourceIp, String action, String target,
-                       Map<String, Object> metadata) {
-        if (auditLogService != null) {
-            auditLogService.record(userId, sourceIp, action, target, "success",
-                    metadata == null ? new LinkedHashMap<>() : metadata);
-        }
+    private void audit(Long userId, String sourceIp, String action, String target, Map<String, Object> metadata) {
+        if (auditLogService != null) auditLogService.record(userId, sourceIp, action, target, "success", metadata == null ? new LinkedHashMap<>() : metadata);
     }
 
     private static class FileDeleteRuntimeException extends RuntimeException {
