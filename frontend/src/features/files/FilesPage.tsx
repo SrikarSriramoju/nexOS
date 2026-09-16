@@ -30,13 +30,19 @@ export function FilesPage() {
   const queryClient = useQueryClient()
   const queryKey = ['files', path] as const
 
-  const { data: files, isLoading, isError, error } = useQuery({
+  const { data: files, isLoading, isError, error, refetch, isFetching } = useQuery({
     queryKey,
     queryFn: () => filesApi.list({ path: path === '/' ? '' : path }),
     staleTime: 30_000,
   })
 
-  const invalidate = () => queryClient.invalidateQueries({ queryKey: ['files'] })
+  const refreshFiles = useCallback(() => {
+    void refetch()
+  }, [refetch])
+
+  const invalidate = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: ['files'] })
+  }, [queryClient])
 
   const uploadMutation = useMutation({
     mutationFn: ({ file, relativePath }: { file: File; relativePath: string }) => filesApi.upload(file, relativePath),
@@ -143,7 +149,7 @@ export function FilesPage() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3"><Folder className="w-6 h-6 text-nexos-accent" /><h1 className="text-2xl font-bold text-nexos-text-primary">Files</h1></div>
-        <button onClick={invalidate} className="flex items-center gap-2 text-sm text-nexos-text-secondary hover:text-nexos-text-primary transition-colors"><RefreshCw className="w-4 h-4" /> Refresh</button>
+        <button onClick={refreshFiles} disabled={isFetching} className="flex items-center gap-2 text-sm text-nexos-text-secondary hover:text-nexos-text-primary disabled:opacity-50 transition-colors"><RefreshCw className={`w-4 h-4 ${isFetching ? 'animate-spin' : ''}`} /> {isFetching ? 'Refreshing…' : 'Refresh'}</button>
       </div>
 
       <nav className="flex flex-wrap items-center gap-1.5 bg-nexos-surface border border-nexos-border rounded-lg px-3 py-2">
@@ -160,7 +166,7 @@ export function FilesPage() {
         {actionError && <span className="text-sm text-nexos-danger">{actionError.message}</span>}
       </div>
 
-      {isLoading ? <div className="flex items-center justify-center h-48"><Loader2 className="w-8 h-8 text-nexos-accent animate-spin" /></div> : isError ? <div className="bg-nexos-surface border border-nexos-danger/40 rounded-xl p-8 text-center"><AlertCircle className="w-10 h-10 text-nexos-danger mx-auto mb-3" /><p className="text-nexos-text-primary font-medium">Failed to load files</p><p className="text-nexos-text-secondary text-sm mt-1">{(error as Error)?.message ?? 'Unknown error'}</p><button onClick={invalidate} className="mt-4 px-4 py-2 bg-nexos-accent text-white rounded-lg text-sm font-medium hover:opacity-90">Retry</button></div> : files?.length === 0 ? <div className="bg-nexos-surface border border-nexos-border rounded-xl p-12 text-center"><Folder className="w-12 h-12 text-nexos-text-secondary mx-auto mb-3" /><p className="text-nexos-text-primary font-medium">This folder is empty</p><p className="text-nexos-text-secondary text-sm mt-1">Upload a file or create a folder to get started.</p></div> : <div className="overflow-x-auto rounded-xl border border-nexos-border">
+      {isLoading ? <div className="flex items-center justify-center h-48"><Loader2 className="w-8 h-8 text-nexos-accent animate-spin" /></div> : isError ? <div className="bg-nexos-surface border border-nexos-danger/40 rounded-xl p-8 text-center"><AlertCircle className="w-10 h-10 text-nexos-danger mx-auto mb-3" /><p className="text-nexos-text-primary font-medium">Failed to load files</p><p className="text-nexos-text-secondary text-sm mt-1">{(error as Error)?.message ?? 'Unknown error'}</p><button onClick={refreshFiles} className="mt-4 px-4 py-2 bg-nexos-accent text-white rounded-lg text-sm font-medium hover:opacity-90">Retry</button></div> : files?.length === 0 ? <div className="bg-nexos-surface border border-nexos-border rounded-xl p-12 text-center"><Folder className="w-12 h-12 text-nexos-text-secondary mx-auto mb-3" /><p className="text-nexos-text-primary font-medium">This folder is empty</p><p className="text-nexos-text-secondary text-sm mt-1">Upload a file or create a folder to get started.</p></div> : <div className="overflow-x-auto rounded-xl border border-nexos-border">
         <table className="w-full text-sm"><thead><tr className="bg-nexos-surface text-left text-nexos-text-secondary border-b border-nexos-border"><th className="px-4 py-3 font-medium w-8"></th><th className="px-4 py-3 font-medium">Name</th><th className="px-4 py-3 font-medium">Size</th><th className="px-4 py-3 font-medium">Modified</th><th className="px-4 py-3 font-medium text-right">Actions</th></tr></thead>
           <tbody>
             {path !== '/' && <tr className="border-b border-nexos-border/50 hover:bg-nexos-surface/50 cursor-pointer" onClick={() => { const segs = path.split('/').filter(Boolean); setPath(segs.length > 1 ? '/' + segs.slice(0, -1).join('/') : '/') }}><td className="px-4 py-3"><Folder className="w-4 h-4 text-nexos-text-secondary" /></td><td className="px-4 py-3 text-nexos-accent font-medium">..</td><td></td><td></td><td></td></tr>}
