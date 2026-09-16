@@ -8,9 +8,12 @@ import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.Duration;
 import java.util.Map;
 
 @RestController
@@ -41,7 +44,7 @@ public class AuthController {
                 httpRequest.getRemoteAddr()
         );
 
-        addRefreshCookie(response, result.refreshToken(), httpRequest, (int) (jwtService.getAccessTokenTtlSeconds() * 24 * 30));
+        addRefreshCookie(response, result.refreshToken(), httpRequest, jwtService.getRefreshTokenTtlSeconds());
         userService.updateLastLogin(user);
 
         return ResponseEntity.ok(new LoginResponse(user.getId(), user.getUsername(), user.getRole(), accessToken));
@@ -60,8 +63,7 @@ public class AuthController {
                         request.getRemoteAddr()
                 )
                 .map(result -> {
-                    addRefreshCookie(response, result.refreshToken(), request,
-                            (int) (jwtService.getAccessTokenTtlSeconds() * 24 * 30));
+                    addRefreshCookie(response, result.refreshToken(), request, jwtService.getRefreshTokenTtlSeconds());
                     return ResponseEntity.ok(Map.of("accessToken", result.accessToken()));
                 })
                 .orElse(ResponseEntity.status(401).body(Map.of("error", "Invalid or expired refresh token")));
@@ -126,13 +128,14 @@ public class AuthController {
         return null;
     }
 
-    private void addRefreshCookie(HttpServletResponse response, String value, HttpServletRequest request, int maxAge) {
-        Cookie cookie = new Cookie("refresh_token", value);
-        cookie.setHttpOnly(true);
-        cookie.setSecure(request.isSecure());
-        cookie.setPath("/");
-        cookie.setMaxAge(maxAge);
-        cookie.setAttribute("SameSite", "Strict");
-        response.addCookie(cookie);
+    private void addRefreshCookie(HttpServletResponse response, String value, HttpServletRequest request, long maxAgeSeconds) {
+        ResponseCookie cookie = ResponseCookie.from("refresh_token", value)
+                .httpOnly(true)
+                .secure(request.isSecure())
+                .path("/")
+                .maxAge(Duration.ofSeconds(maxAgeSeconds))
+                .sameSite("Strict")
+                .build();
+        response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
     }
 }
