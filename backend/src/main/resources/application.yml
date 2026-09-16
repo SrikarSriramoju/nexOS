@@ -42,8 +42,8 @@ spring:
       static-locations: classpath:/static/
   servlet:
     multipart:
-      max-file-size: 100MB
-      max-request-size: 100MB
+      max-file-size: ${nexos.filesystem.max-upload-size-mb:100}MB
+      max-request-size: ${nexos.filesystem.max-upload-size-mb:100}MB
 
 logging:
   level:
