@@ -3,6 +3,7 @@ backend/build/
 backend/target/
 backend/.mvn/wrapper/maven-wrapper.jar
 backend/*.db
+backend/*.db-*
 
 # Node
 frontend/node_modules/
