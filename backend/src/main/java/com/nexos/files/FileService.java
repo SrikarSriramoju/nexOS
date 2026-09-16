@@ -247,12 +247,15 @@ public class FileService {
     private void rejectHiddenPath(String path) {
         if (path == null || path.isBlank()) return;
         for (String segment : path.replace('\\', '/').split("/")) {
+            // "." and ".." are path-navigation components, not hidden files.
+            // They must reach PathSandbox so traversal receives the established
+            // PathTraversalException rather than being misclassified as hidden.
             if (isHiddenName(segment)) throw new HiddenFileAccessException();
         }
     }
 
     private boolean isHiddenName(String name) {
-        return name != null && !name.isEmpty() && name.startsWith(".");
+        return name != null && !name.isEmpty() && !name.equals(".") && !name.equals("..") && name.startsWith(".");
     }
 
     private void validateExtension(String filename) {
