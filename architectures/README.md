@@ -1,85 +1,142 @@
-# NexOS — Self-Hosted Server Management Platform
+# NexOS — Architecture Reference
 
-A lightweight, web-based Linux server management platform (CasaOS-style) built with **React** (frontend) and **Spring Boot** (backend), targeting Docker-based app management, storage, networking, live monitoring, a browser terminal, and eventually an AI ops assistant — all on hardware as small as a Raspberry Pi.
+This directory defines the **intended product architecture and design contracts** for NexOS.
 
-This folder is the complete architecture reference. Read documents in this order before writing code:
+It is not the current implementation status tracker.
 
-| # | Document | Covers |
-|---|----------|--------|
-| 1 | [01-frontend-ui-design.md](./01-frontend-ui-design.md) | Visual design system, screens, layout, component inventory |
-| 2 | [02-frontend-architecture.md](./02-frontend-architecture.md) | React/Vite app structure, state, routing, data fetching |
-| 3 | [03-backend-architecture.md](./03-backend-architecture.md) | Spring Boot module layout, service boundaries, API design |
-| 4 | [04-linux-bridge-architecture.md](./04-linux-bridge-architecture.md) | How the backend talks to the OS: files, /proc, privileged agent |
-| 5 | [05-docker-integration-architecture.md](./05-docker-integration-architecture.md) | App Store schema, Docker Engine API usage, app lifecycle |
-| 6 | [06-web-terminal-architecture.md](./06-web-terminal-architecture.md) | PTY + WebSocket terminal, xterm.js, session model |
-| 7 | [07-security-architecture.md](./07-security-architecture.md) | Threat model, auth, sandboxing, privilege separation, hardening checklist |
-| 8 | [08-additional-architectures.md](./08-additional-architectures.md) | Things you didn't ask for but will need: observability, backups, updates, RBAC, reverse proxy, AI assistant, CI/CD |
+For the current repository state and the resumed development sequence, read [`../DOCUMENTATION.md`](../DOCUMENTATION.md) and then [`../project_analysis/Complete_Phases_and_Summerized.md`](../project_analysis/Complete_Phases_and_Summerized.md).
 
-## System overview
+## What NexOS Is
+
+NexOS is a lightweight, web-based, self-hosted Linux server management platform inspired by tools such as CasaOS. It combines a browser UI with a Spring Boot control plane and a small privileged Linux agent.
+
+The intended product surface includes:
+
+- system dashboard and live metrics
+- Docker container management
+- App Store/catalog and installer
+- sandboxed file management under `/DATA`
+- storage management
+- network management
+- browser terminal
+- security-hardened privileged operations through `nexos-agent`
+- future monitoring history, backups, reverse-proxy management, self-updates, and an AI ops assistant
+
+## Architecture Authority
+
+The architecture documents describe the **target design**. When implementing a feature, read the relevant architecture document before changing the corresponding code.
+
+For security decisions, [`07-security-architecture.md`](./07-security-architecture.md) is authoritative.
+
+## Document Map
+
+| # | Document | Authority / Purpose |
+|---|---|---|
+| 0 | `README.md` | This index and architecture authority guide |
+| 1 | `UI_UX_Design.md` | Overall visual direction and interaction philosophy |
+| 2 | `01-frontend-ui-design.md` | Screen inventory, shell, components, visual tokens, accessibility |
+| 3 | `02-frontend-architecture.md` | React/Vite structure, routing, state, REST/WS data flow |
+| 4 | `03-backend-architecture.md` | Spring Boot modules, service boundaries, APIs, database, errors |
+| 5 | `04-linux-bridge-architecture.md` | Spring Boot ↔ Linux boundary and privileged-agent model |
+| 6 | `05-docker-integration-architecture.md` | Docker Engine API and App Store/installer design |
+| 7 | `06-web-terminal-architecture.md` | xterm.js, ticketed WebSocket, PTY and session model |
+| 8 | `07-security-architecture.md` | Threat model, authentication, RBAC, sandboxing, hardening gate |
+| 9 | `08-additional-architectures.md` | Observability, notifications, backups, updates, reverse proxy, multi-node, AI |
+| 10 | `Development_WorkFlow.md` | Original AI-oriented build workflow |
+
+## System Overview
 
 ```text
                               ┌───────────────────────────┐
-                              │         Browser           │
-                              │   React + Vite + Tailwind │
-                              │   (Dashboard / Apps /     │
-                              │    Files / Terminal / …)  │
+                              │          Browser          │
+                              │ React + Vite + Tailwind   │
+                              │ Dashboard / Apps / Files  │
+                              │ Storage / Network /       │
+                              │ Terminal / Settings / …   │
                               └─────────────┬─────────────┘
-                                            │ HTTPS (REST) + WSS (streams)
+                                            │ HTTPS / WSS
                                             ▼
                               ┌───────────────────────────┐
                               │       Reverse Proxy       │
-                              │   (Caddy / Nginx, TLS)    │
+                              │      Caddy / Nginx        │
                               └─────────────┬─────────────┘
                                             ▼
                               ┌───────────────────────────┐
                               │      Spring Boot API      │
-                              │  (runs as unprivileged    │
-                              │   "nexos" user)           │
-                              │                            │
-                              │  Auth · Apps · Files ·    │
-                              │  Docker · Metrics ·       │
-                              │  Terminal · Storage ·     │
-                              │  Network                  │
-                              └───────┬───────────┬───────┘
-                                      │           │
-                     Docker socket    │           │  gRPC/HTTP over
-                     (scoped group)   │           │  Unix socket, mTLS
-                                      ▼           ▼
-                          ┌───────────────┐  ┌───────────────────┐
-                          │ Docker Engine │  │  nexos-agent       │
-                          │  (containers) │  │ (small Go/Rust bin,│
-                          └───────────────┘  │  runs as root,     │
-                                             │  narrow syscall    │
-                                             │  surface: mount,   │
-                                             │  reboot, network,  │
-                                             │  package ops)      │
-                                             └────────┬───────────┘
-                                                       ▼
-                                                   Linux Kernel
-                                             (/proc, /sys, mount, systemd)
+                              │     unprivileged user     │
+                              │           `nexos`         │
+                              │                           │
+                              │ Auth · Apps · Files ·     │
+                              │ Docker · Metrics ·        │
+                              │ Storage · Network ·       │
+                              │ Terminal · Settings       │
+                              └──────────┬─────────┬──────┘
+                                         │         │
+                           Docker Engine │         │ Unix socket
+                                         ▼         ▼
+                                 ┌────────────┐  ┌─────────────────┐
+                                 │   Docker   │  │   nexos-agent   │
+                                 │   Engine   │  │ root via systemd│
+                                 └────────────┘  │ local socket    │
+                                                 └────────┬────────┘
+                                                          ▼
+                                                     Linux OS
 ```
 
-## Recommended tech stack
+### Core privilege rule
 
-- **Frontend:** React 18 + Vite, TypeScript, Tailwind CSS, TanStack Query, Zustand, xterm.js, Recharts.
-- **Backend:** Spring Boot 3 (Java 21), Spring Security, Spring WebSocket (STOMP or raw), Spring Data JPA, Docker Java client (`docker-java`) or raw Docker Engine HTTP API.
-- **Privileged agent:** small Go or Rust binary, communicates over a Unix domain socket, never exposed to the network.
-- **Database:** SQLite for single-node (simplest, zero-ops) or PostgreSQL if you want multi-node later.
-- **Reverse proxy / TLS:** Caddy (automatic HTTPS) or Nginx.
-- **Auth:** JWT access tokens + refresh tokens, argon2id password hashing, optional TOTP 2FA.
+**Spring Boot must never run as root and must never expose unrestricted shell execution.**
 
-## Build order
+Normal operations stay inside Spring Boot:
 
-Build in this sequence — each phase is independently useful and de-risks the next:
+- read `/proc` and `/sys`
+- manipulate files through `java.nio.file` under the `/DATA` sandbox
+- access Docker through its structured Engine API
 
-1. **Auth + Dashboard shell** (login, layout, system metrics via `/proc`)
-2. **Docker container management** (list/start/stop/logs — no installer yet)
-3. **App Store + installer** (the core CasaOS feature)
-4. **File manager** (sandboxed to `/DATA`)
-5. **Storage management** (disks, mounts, mergerfs pools) — requires the privileged agent
-6. **Web terminal** (PTY over WebSocket)
-7. **Network management** (interfaces, Tailscale, Pi-hole, reverse proxy config)
-8. **Security hardening pass** (see doc 7 — do this *before* exposing to the internet, not after)
-9. **AI ops assistant** (tool-calling over the same service layer, no raw shell access)
+Root-capable operations belong behind `nexos-agent` over a local Unix socket:
 
-Every other document assumes this order and cross-references accordingly.
+- mount/unmount
+- storage-pool operations
+- network changes
+- reboot/shutdown
+- allow-listed package operations
+- allow-listed systemd service control
+- PTY allocation for the browser terminal
+
+The intended boundary is:
+
+```text
+Browser → Spring Boot (`nexos`) → `nexos-agent` (root, Unix socket only) → Linux
+```
+
+There is never an `agent.exec(anyCommand)` API.
+
+## Original Product Build Order
+
+The architecture was originally designed around this product progression:
+
+1. Auth + Dashboard shell
+2. Docker container management
+3. App Store + installer
+4. File manager
+5. Storage management
+6. Web terminal
+7. Network management
+8. Security hardening
+9. AI ops assistant
+
+These numbers describe the **original product roadmap**. They do not describe the current repository state.
+
+The resumed repository roadmap is maintained separately in `project_analysis/Complete_Phases_and_Summerized.md` because NexOS had already progressed through several of these areas before development was paused.
+
+## Implementation Rule
+
+When implementing a resumed-development phase:
+
+1. Read `DOCUMENTATION.md` to understand the documentation hierarchy.
+2. Read `project_analysis/Complete_Phases_and_Summerized.md` to determine the current phase and next milestone.
+3. Read the relevant `task-*.md` file for implementation details.
+4. Read the relevant architecture document(s) here for design constraints.
+5. Inspect the actual code and tests before deciding that a checklist item is complete.
+
+This prevents architecture history, current state, and unfinished work from being mixed together.
