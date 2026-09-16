@@ -132,7 +132,62 @@ Therefore:
 >
 > NexOS already contains substantial implementation from the earlier build. The resumed phases are a repair/continuation plan built around the repository's real current state.
 
-## 4. Current Repository State
+## 4. Current Verified Development State
+
+Development was resumed from the interrupted repository state and the first three resumed milestones have now been completed and verified.
+
+### Resumed Phase 0 — Baseline Stabilization — VERIFIED
+
+The repository baseline was established and reviewed. The backend test suite and frontend production build pass, and the resumed-development sequence has a documented starting point.
+
+### Resumed Phase 1 — File Manager Completion — VERIFIED
+
+The `/DATA` file manager was brought to reliable end-to-end operation and manually verified for the core file/folder workflow:
+
+- file listing and navigation
+- upload
+- download
+- folder creation
+- rename/move
+- delete
+- refresh
+- frontend/backend API contract alignment
+- folder path normalization during navigation
+
+A frontend folder-navigation mapping issue was found during manual verification: the UI could send an absolute-looking path such as `/Srikar` to the backend, while the filesystem API expects a backend-relative path. That mapping was corrected without changing the underlying security boundary.
+
+### Resumed Phase 2 — Auth and Session Correctness — VERIFIED
+
+Authentication/session behavior was implemented and manually verified:
+
+- local HTTP login works
+- refresh-token cookie is `HttpOnly`
+- refresh-token cookie uses `SameSite=Strict`
+- `Secure` is conditional so local HTTP development works while HTTPS deployment can use secure cookies
+- refresh endpoint returns a new access token
+- refresh sessions are rotated and old sessions are revoked
+- `/api/auth/me` returns `200 OK` after authentication/refresh
+- browser reload restores the authenticated session through the refresh cookie
+- logout returns the browser to `/login` and invalidates the refresh session
+- password-change request returned `200 OK`
+- password changes invalidate existing user sessions
+- frontend auth initialization handles missing/expired access tokens through the refresh flow
+
+The expected `401 Unauthorized` from `/api/auth/refresh` when no valid refresh session exists is not treated as an authentication failure of the application; it is the correct response for an anonymous/no-session state.
+
+### Verification baseline after Phase 2
+
+```text
+Resumed Phase 0   VERIFIED
+Resumed Phase 1   VERIFIED
+Resumed Phase 2   VERIFIED
+
+Next: Resumed Phase 3 — File Security Hardening and Audit Foundation
+```
+
+The detailed evidence and phase status are maintained in `project_analysis/Complete_Phases_and_Summerized.md`.
+
+## 5. Current Repository State
 
 The repository had reached the App Store stage before work was paused. The recovery analysis reports these areas as implemented or mostly implemented:
 
@@ -148,17 +203,15 @@ The repository had reached the App Store stage before work was paused. The recov
 
 The recovery analysis also identifies unfinished or risky areas, including:
 
-- File Manager contract/reliability work
-- auth refresh-cookie and refresh-token correctness
 - file-service security/audit hardening
 - System / Storage / Network / Settings UI
 - privileged `nexos-agent`
 - Web Terminal
-- additional security hardening
+- additional deployment and production security hardening
 
 For the detailed code-level findings, use `project_analysis/project-analysis.md` and the task files.
 
-## 5. What Each Directory Means
+## 6. What Each Directory Means
 
 ```text
 nexOS/
@@ -188,7 +241,7 @@ nexOS/
 └── DOCUMENTATION.md               # this map / starting point
 ```
 
-## 6. Recommended Reading Order
+## 7. Recommended Reading Order
 
 ### When you are new to NexOS
 
@@ -210,7 +263,7 @@ nexOS/
 
 This order prevents a common failure mode: following the original architecture sequence as though the repository were empty, or following task documents without checking the architectural contracts.
 
-## 7. Rules for AI Coding Agents
+## 8. Rules for AI Coding Agents
 
 Before changing code:
 
@@ -225,7 +278,7 @@ Before changing code:
 9. Prefer incremental, testable changes that do not silently rewrite existing completed functionality.
 10. Update the relevant current-state/resumed-development documentation when a phase is genuinely completed.
 
-## 8. Definition of Completion
+## 9. Definition of Completion
 
 A resumed-development phase is not complete merely because code was written.
 
@@ -238,7 +291,7 @@ A phase is complete when:
 - the repository state is recorded accurately, and
 - the next phase can start without relying on undocumented assumptions.
 
-## 9. Current Next-Step Rule
+## 10. Current Next-Step Rule
 
 At any point, the single source for **what to do next from the interrupted repository state** is:
 
