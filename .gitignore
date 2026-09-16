@@ -1,4 +1,4 @@
-# Gradle / Maven
+# Maven / Java
 backend/build/
 backend/target/
 backend/.mvn/wrapper/maven-wrapper.jar
@@ -9,7 +9,9 @@ frontend/node_modules/
 frontend/dist/
 frontend/dist-ssr/
 frontend/.turbo/
-frontend/package-lock.json
+
+# Generated Spring Boot frontend assets
+backend/src/main/resources/static/assets/
 
 # Logs
 *.log
