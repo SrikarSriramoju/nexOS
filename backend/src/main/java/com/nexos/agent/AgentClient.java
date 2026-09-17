@@ -9,9 +9,9 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.UnixDomainSocketAddress;
 import java.nio.ByteBuffer;
-import java.nio.channels.Channels;
+import java.nio.channels.SelectionKey;
+import java.nio.channels.Selector;
 import java.nio.channels.SocketChannel;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.UUID;
 
@@ -24,7 +24,6 @@ public class AgentClient {
     private static final String PROTOCOL_VERSION = "v1";
     private static final int MAX_REQUEST_BYTES = 64 * 1024;
     private static final int MAX_RESPONSE_BYTES = 64 * 1024;
-    private static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(5);
     private static final String DEFAULT_SOCKET = "/run/nexos-agent.sock";
 
     private final ObjectMapper objectMapper;
@@ -135,32 +134,40 @@ public class AgentClient {
     }
 
     private static byte[] readBounded(SocketChannel channel, int maxBytes, Duration timeout) throws IOException {
-        long deadline = System.nanoTime() + timeout.toNanos();
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        ByteBuffer buffer = ByteBuffer.allocate(4096);
-        while (true) {
-            if (System.nanoTime() >= deadline) {
-                throw new IOException("agent response timeout");
+        try (Selector selector = Selector.open()) {
+            channel.configureBlocking(false);
+            channel.register(selector, SelectionKey.OP_READ);
+            long deadline = System.nanoTime() + timeout.toNanos();
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            ByteBuffer buffer = ByteBuffer.allocate(4096);
+            while (true) {
+                long remainingNanos = deadline - System.nanoTime();
+                if (remainingNanos <= 0) {
+                    throw new IOException("agent response timeout");
+                }
+                long waitMs = Math.max(1, (remainingNanos + 999_999) / 1_000_000);
+                if (selector.select(waitMs) == 0) {
+                    continue;
+                }
+                int available = channel.read(buffer);
+                if (available < 0) {
+                    break;
+                }
+                if (available == 0) {
+                    continue;
+                }
+                buffer.flip();
+                int nextSize = out.size() + buffer.remaining();
+                if (nextSize > maxBytes) {
+                    throw new IOException("agent response exceeds size limit");
+                }
+                byte[] chunk = new byte[buffer.remaining()];
+                buffer.get(chunk);
+                out.writeBytes(chunk);
+                buffer.clear();
             }
-            int available = channel.read(buffer);
-            if (available < 0) {
-                break;
-            }
-            if (available == 0) {
-                Thread.onSpinWait();
-                continue;
-            }
-            buffer.flip();
-            int nextSize = out.size() + buffer.remaining();
-            if (nextSize > maxBytes) {
-                throw new IOException("agent response exceeds size limit");
-            }
-            byte[] chunk = new byte[buffer.remaining()];
-            buffer.get(chunk);
-            out.writeBytes(chunk);
-            buffer.clear();
+            return out.toByteArray();
         }
-        return out.toByteArray();
     }
 
     private static String validateSocketPath(String value) {
