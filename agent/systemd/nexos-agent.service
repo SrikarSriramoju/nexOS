@@ -30,8 +30,9 @@ RestrictRealtime=yes
 RestrictSUIDSGID=yes
 RestrictNamespaces=yes
 
-# The current agent does not require networking beyond AF_UNIX.
+# The current agent requires only a local Unix socket.
 PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
 
 [Install]
 WantedBy=multi-user.target
