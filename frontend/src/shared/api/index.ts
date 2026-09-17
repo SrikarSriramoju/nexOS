@@ -1,3 +1,5 @@
 export { apiClient } from './client'
 export { authApi } from './auth'
 export type { LoginResponse } from './auth'
+export { systemApi } from './system'
+export type { SystemInfo, SystemStats, StorageStats, NetworkInterfaceInfo } from './system'
