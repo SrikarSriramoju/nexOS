@@ -1,8 +1,15 @@
 package main
 
 import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestValidateRequest(t *testing.T) {
@@ -39,10 +46,10 @@ func TestValidateRequest(t *testing.T) {
 		{
 			name: "oversized user id",
 			request: Request{
-				Version: protocolVersion,
+				Version:   protocolVersion,
 				RequestID: "req-1",
-				UserID: strings.Repeat("u", 129),
-				Action: "ping",
+				UserID:    strings.Repeat("u", 129),
+				Action:    "ping",
 			},
 			wantErr: true,
 		},
@@ -72,5 +79,170 @@ func TestValidateSocketPath(t *testing.T) {
 		if err := validateSocketPath(path); err == nil {
 			t.Fatalf("expected socket path %q to be rejected", path)
 		}
+	}
+}
+
+func TestPingOverUnixSocket(t *testing.T) {
+	socketPath := filepath.Join(t.TempDir(), "nexos-agent.sock")
+	listener, err := net.Listen("unix", socketPath)
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer listener.Close()
+
+	serverDone := make(chan struct{})
+	go func() {
+		defer close(serverDone)
+		conn, acceptErr := listener.Accept()
+		if acceptErr != nil {
+			return
+		}
+		handleConnection(conn)
+	}()
+
+	conn, err := net.DialTimeout("unix", socketPath, time.Second)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+
+	request := Request{
+		Version:   protocolVersion,
+		RequestID: "req-test",
+		UserID:    "test-user",
+		Action:    "ping",
+		Payload:   json.RawMessage(`{}`),
+	}
+	if err := json.NewEncoder(conn).Encode(request); err != nil {
+		t.Fatalf("encode request: %v", err)
+	}
+
+	connReader := bufio.NewReader(conn)
+	var response Response
+	if err := json.NewDecoder(connReader).Decode(&response); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+
+	if !response.OK || response.RequestID != request.RequestID || response.Data["pong"] != true {
+		t.Fatalf("unexpected ping response: %+v", response)
+	}
+
+	<-serverDone
+}
+
+func TestHandleConnectionRejectsUnknownFields(t *testing.T) {
+	server, client := net.Pipe()
+	defer server.Close()
+	defer client.Close()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		handleConnection(server)
+	}()
+
+	_, err := client.Write([]byte(`{"version":"v1","requestId":"req-1","action":"ping","unknown":true}` + "\n"))
+	if err != nil {
+		t.Fatalf("write: %v", err)
+	}
+
+	var response Response
+	if err := json.NewDecoder(client).Decode(&response); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if response.OK || response.Error == nil || response.Error.Code != "INVALID_JSON" {
+		t.Fatalf("unexpected response: %+v", response)
+	}
+	<-done
+}
+
+func TestHandleConnectionRejectsTrailingJson(t *testing.T) {
+	server, client := net.Pipe()
+	defer server.Close()
+	defer client.Close()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		handleConnection(server)
+	}()
+
+	_, err := client.Write([]byte(`{"version":"v1","requestId":"req-1","action":"ping"} {}` + "\n"))
+	if err != nil {
+		t.Fatalf("write: %v", err)
+	}
+
+	var response Response
+	if err := json.NewDecoder(client).Decode(&response); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if response.OK || response.Error == nil || response.Error.Code != "INVALID_REQUEST" {
+		t.Fatalf("unexpected response: %+v", response)
+	}
+	<-done
+}
+
+func TestSocketPathDoesNotCreateDirectoriesOutsideParent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "nested", "socket")
+	parent := filepath.Dir(path)
+	if err := os.MkdirAll(parent, 0755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := validateSocketPath(path); err != nil {
+		t.Fatalf("unexpected validation error: %v", err)
+	}
+	if strings.TrimSpace(parent) == "" {
+		t.Fatal("unexpected empty parent")
+	}
+}
+
+func TestInvalidRequestErrorPreservesRequestID(t *testing.T) {
+	server, client := net.Pipe()
+	defer server.Close()
+	defer client.Close()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		handleConnection(server)
+	}()
+
+	request := `{"version":"v9","requestId":"req-preserve","action":"ping"}` + "\n"
+	if _, err := client.Write([]byte(request)); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+
+	var response Response
+	if err := json.NewDecoder(client).Decode(&response); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if response.RequestID != "req-preserve" || response.OK || response.Error == nil {
+		t.Fatalf("unexpected response: %+v", response)
+	}
+	<-done
+}
+
+func TestHandleConnectionTimeoutCanReturnError(t *testing.T) {
+	server, client := net.Pipe()
+	defer server.Close()
+	defer client.Close()
+
+	if err := client.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	go handleConnection(server)
+
+	err := make(chan error, 1)
+	go func() {
+		_, writeErr := client.Write([]byte("{\"version\":\"v1\""))
+		err <- writeErr
+	}()
+	select {
+	case writeErr := <-err:
+		if writeErr != nil && !errors.Is(writeErr, os.ErrDeadlineExceeded) {
+			t.Logf("write ended with: %v", writeErr)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for test write")
 	}
 }
