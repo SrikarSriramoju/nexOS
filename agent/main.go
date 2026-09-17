@@ -144,7 +144,7 @@ func handleConnection(conn net.Conn) {
 	}
 
 	allowedPeerUID, hasAllowedPeerUID := configuredAllowedPeerUID()
-	if err := authorizeAction(request, peer, allowedPeerUID, hasAllowedPeerUID); err != nil {
+	if err := authorizeActionWithPeer(request, peer, allowedPeerUID, hasAllowedPeerUID); err != nil {
 		code := errUnauthorized
 		var authErr *authorizationError
 		if errors.As(err, &authErr) {
