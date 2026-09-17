@@ -27,6 +27,7 @@ type Request struct {
 	Version   string          `json:"version"`
 	RequestID string          `json:"requestId"`
 	UserID    string          `json:"userId,omitempty"`
+	Role      string          `json:"role,omitempty"`
 	Action    string          `json:"action"`
 	Payload   json.RawMessage `json:"payload,omitempty"`
 }
@@ -154,6 +155,19 @@ func handleConnection(conn net.Conn) {
 		return
 	}
 
+	if err := authorizeAction(request); err != nil {
+		writeResponse(conn, Response{
+			Version:   protocolVersion,
+			RequestID: request.RequestID,
+			OK:        false,
+			Error: &ErrorResponse{
+				Code:    errUnauthorized,
+				Message: err.Error(),
+			},
+		})
+		return
+	}
+
 	if request.Action != actionPing {
 		writeResponse(conn, Response{
 			Version:   protocolVersion,
@@ -206,6 +220,9 @@ func validateRequest(request Request) error {
 	}
 	if request.UserID != "" && len(request.UserID) > 128 {
 		return fmt.Errorf("userId must be at most 128 characters")
+	}
+	if request.Role != "" && len(request.Role) > 64 {
+		return fmt.Errorf("role must be at most 64 characters")
 	}
 	if request.Payload != nil && len(request.Payload) > maxRequestSize {
 		return fmt.Errorf("payload exceeds request size limit")
