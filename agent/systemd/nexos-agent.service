@@ -5,8 +5,7 @@ After=local-fs.target
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/nexos-agent --socket /run/nexos-agent.sock
-ExecStartPost=/usr/bin/chown root:nexos-agent-clients /run/nexos-agent.sock
+ExecStart=/usr/local/bin/nexos-agent --socket /run/nexos-agent.sock --socket-group nexos-agent-clients
 Restart=on-failure
 RestartSec=2s
 
