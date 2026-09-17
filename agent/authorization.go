@@ -9,10 +9,10 @@ const (
 	RoleViewer   Role = "Viewer"
 )
 
-// authorizeAction is defense in depth. The backend authenticates the
-// application user, while the agent verifies the OS-level transport identity.
-// An application role alone must never grant root-level authority.
-func authorizeAction(request Request, peer PeerCredentials, allowedPeerUID uint32, hasAllowedPeerUID bool) error {
+// authorizeAction preserves the application-level policy used by unit tests.
+// Privileged execution must additionally pass authorizeActionWithPeer, which
+// binds authorization to the operating-system identity of the Unix peer.
+func authorizeAction(request Request) error {
 	if request.UserID == "" {
 		return unauthorizedError("caller identity is required")
 	}
@@ -21,12 +21,6 @@ func authorizeAction(request Request, peer PeerCredentials, allowedPeerUID uint3
 	case actionPing:
 		return nil
 	case actionServiceRestart:
-		if !hasAllowedPeerUID {
-			return forbiddenError("privileged peer identity is not configured")
-		}
-		if peer.UID != allowedPeerUID {
-			return forbiddenError("operating-system caller is not trusted")
-		}
 		if !isDefinedRole(request.Role) {
 			return unauthorizedError("caller role is required for this action")
 		}
@@ -37,6 +31,23 @@ func authorizeAction(request Request, peer PeerCredentials, allowedPeerUID uint3
 	default:
 		return nil
 	}
+}
+
+// authorizeActionWithPeer is the privileged-operation gate. An application
+// role is not sufficient by itself; the Unix peer must also be trusted.
+func authorizeActionWithPeer(request Request, peer PeerCredentials, allowedPeerUID uint32, hasAllowedPeerUID bool) error {
+	if err := authorizeAction(request); err != nil {
+		return err
+	}
+	if request.Action == actionServiceRestart {
+		if !hasAllowedPeerUID {
+			return forbiddenError("privileged peer identity is not configured")
+		}
+		if peer.UID != allowedPeerUID {
+			return forbiddenError("operating-system caller is not trusted")
+		}
+	}
+	return nil
 }
 
 func isDefinedRole(role string) bool {
