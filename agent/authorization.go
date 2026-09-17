@@ -9,20 +9,24 @@ const (
 	RoleViewer   Role = "Viewer"
 )
 
-// authorizeAction is the agent-side defense-in-depth policy. The backend
-// remains responsible for authenticating the user and enforcing application
-// RBAC. The agent independently validates caller identity and, for privileged
-// actions, requires an explicitly allowed role.
-func authorizeAction(request Request) error {
+// authorizeAction is defense in depth. The backend authenticates the
+// application user, while the agent verifies the OS-level transport identity.
+// An application role alone must never grant root-level authority.
+func authorizeAction(request Request, peer PeerCredentials, allowedPeerUID uint32, hasAllowedPeerUID bool) error {
 	if request.UserID == "" {
 		return unauthorizedError("caller identity is required")
 	}
 
 	switch request.Action {
 	case actionPing:
-		// Ping is non-privileged. A valid caller identity is sufficient.
 		return nil
 	case actionServiceRestart:
+		if !hasAllowedPeerUID {
+			return forbiddenError("privileged peer identity is not configured")
+		}
+		if peer.UID != allowedPeerUID {
+			return forbiddenError("operating-system caller is not trusted")
+		}
 		if !isDefinedRole(request.Role) {
 			return unauthorizedError("caller role is required for this action")
 		}
@@ -31,7 +35,6 @@ func authorizeAction(request Request) error {
 		}
 		return nil
 	default:
-		// Unknown and not-yet-implemented actions never receive permission.
 		return nil
 	}
 }
@@ -58,10 +61,5 @@ type authorizationError struct {
 	message string
 }
 
-func (e *authorizationError) Error() string {
-	return e.message
-}
-
-func (e *authorizationError) Code() string {
-	return e.code
-}
+func (e *authorizationError) Error() string { return e.message }
+func (e *authorizationError) Code() string  { return e.code }
