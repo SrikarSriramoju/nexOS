@@ -37,6 +37,7 @@ export interface GpuMetrics {
   name: string
   vendor: string
   type: 'Integrated' | 'Dedicated' | string
+  status: string
   utilizationPercent: number | null
   vramUsedBytes: number | null
   vramTotalBytes: number | null
@@ -46,6 +47,11 @@ export interface GpuMetrics {
   powerLimitWatts: number | null
 }
 
+export interface CpuTemperature {
+  label: string
+  temperatureC: number
+}
+
 export interface SystemPower {
   watts: number | null
   source: string
@@ -53,6 +59,7 @@ export interface SystemPower {
 
 export interface HardwareMetrics {
   gpus: GpuMetrics[]
+  cpuTemperatures: CpuTemperature[]
   systemPower: SystemPower
 }
 
