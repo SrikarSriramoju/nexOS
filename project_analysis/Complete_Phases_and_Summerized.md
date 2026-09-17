@@ -143,13 +143,58 @@ System power is explicitly described as **battery-side power, not wall power**. 
 
 ### Resumed Phase 5 — Privileged `nexos-agent`
 
-**Status: PLANNED**
+**Status: IN PROGRESS**
 
-**Goal:** Create the narrow root-capable Linux bridge required for privileged operations.
+**Goal:** Create the narrow root-capable Linux bridge required for privileged operations while preserving the central privilege boundary: Spring Boot remains unprivileged and the agent is the only root-capable NexOS process.
 
 **Architecture authority:** `../architectures/04-linux-bridge-architecture.md` and `../architectures/07-security-architecture.md`.
 
 **Primary task:** `task-04-nexos-agent.md`
+
+**Current starting condition:** no existing `nexos-agent` implementation was found in the repository search; Phase 5 therefore begins with the agent as a new standalone Go component.
+
+**Phase 5 implementation sequence:**
+
+1. Freeze the protocol and security boundary before implementation.
+2. Create the root-level `agent/` Go module and minimal Unix-socket server skeleton.
+3. Implement versioned JSON RPC framing, strict request validation, bounded payloads, and structured responses.
+4. Implement `/v1/ping` first as a harmless health-check operation.
+5. Implement the narrow privileged handlers incrementally, with allow-lists and direct syscalls/libraries where practical.
+6. Implement agent-side audit events containing caller identity, action, target/resource, result, and timestamp.
+7. Add PTY/session infrastructure for the future Web Terminal, ensuring terminal shells run as a restricted non-root user.
+8. Add the Spring Boot `AgentClient` over the Unix socket only; keep connection handling bounded and fail closed when the agent is unavailable.
+9. Add systemd packaging with a root service, socket ownership `root:nexos-agent-clients`, mode `0660`, and host-only execution.
+10. Apply systemd/runtime hardening and explicitly verify that no TCP listener exists.
+11. Add Go unit/integration tests and backend AgentClient tests.
+12. Perform VM-based privileged-operation verification before enabling destructive operations on a real host.
+
+**Initial safe implementation order:** `ping` → validation/error model → service restart/package allow-list operations → mount/unmount → network changes → reboot/shutdown → PTY proxy. Destructive operations should not be tested first on the development host.
+
+**Expected Phase 5 outcome:**
+
+```text
+React / future management UI
+          |
+          v
+Spring Boot (unprivileged nexos user)
+          |
+          | versioned structured RPC
+          v
+/run/nexos-agent.sock   (Unix only, 0660)
+          |
+          v
+nexos-agent (root, systemd)
+          |
+          +--> validated privileged operation
+          +--> structured result/error
+          +--> audit event
+          v
+       Linux host
+```
+
+The agent must never expose `exec(anyString)`, `sh -c` with user-controlled input, a TCP listener, or an unrestricted root shell. The terminal capability is an exception only in transport purpose: the shell itself must run under a restricted non-root account and remain subject to the terminal security architecture.
+
+**Verification gate for Phase 5:** the implementation is not `VERIFIED` until Go tests pass, backend AgentClient tests pass, Unix socket ownership/permissions are verified, systemd service behavior is verified, no network listener is observed, validation/allow-list tests pass, audit events are verified, and privileged operations are tested safely in an isolated environment.
 
 ### Resumed Phase 6 — Web Terminal
 
@@ -210,7 +255,7 @@ Phase 3  File hardening + audit                    VERIFIED
    ↓
 Phase 4  System/Storage/Network/Settings/Hardware VERIFIED
    ↓
-Phase 5  nexos-agent                               PLANNED
+Phase 5  nexos-agent                               IN PROGRESS
    ↓
 Phase 6  Web Terminal                              PLANNED
    ↓
@@ -236,7 +281,7 @@ Phase 12 AI ops assistant                          PLANNED
 | Phase 2 | `task-07-auth-session-cookie-fixes.md` | VERIFIED |
 | Phase 3 | `task-05-file-service-hardening-audit.md` | VERIFIED |
 | Phase 4 | `task-02-system-storage-network-settings-pages.md` | VERIFIED |
-| Phase 5 | `task-04-nexos-agent.md` | PLANNED |
+| Phase 5 | `task-04-nexos-agent.md` | IN PROGRESS |
 | Phase 6 | `task-03-web-terminal.md` | PLANNED |
 | Phase 7 | `task-02` + `task-04` + architecture docs | PLANNED |
 | Phase 8 | `task-08-docker-socket-security.md` + architecture 05/07 | PLANNED |
@@ -258,9 +303,9 @@ Do not mark a phase `VERIFIED` simply because files were created.
 
 ## 8. Current Resume Point
 
-**Resumed Phase 4 — System, Storage, Network, Settings, and Hardware Telemetry** is complete and verified.
+**Resumed Phase 5 — privileged `nexos-agent`** is now the active development phase.
 
-The next development phase is **Resumed Phase 5 — privileged `nexos-agent`**.
+The next phase after successful Phase 5 verification is **Resumed Phase 6 — Web Terminal**.
 
 ## 9. Decision Rule for Future Agents
 
