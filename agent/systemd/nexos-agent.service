@@ -1,0 +1,35 @@
+[Unit]
+Description=NexOS privileged Linux bridge agent
+Documentation=https://github.com/SrikarSriramoju/nexOS
+After=local-fs.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/nexos-agent --socket /run/nexos-agent.sock
+Restart=on-failure
+RestartSec=2s
+
+# The agent intentionally owns the privileged boundary.
+User=root
+Group=root
+UMask=0077
+
+# Reduce unrelated kernel/filesystem exposure while retaining the access
+# needed by the current service.restart implementation.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+
+# The current agent does not require networking beyond AF_UNIX.
+PrivateNetwork=yes
+
+[Install]
+WantedBy=multi-user.target
