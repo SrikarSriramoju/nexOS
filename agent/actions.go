@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"os/exec"
 )
 
@@ -42,18 +43,19 @@ var allowedServices = map[string]struct{}{
 }
 
 func decodeServiceRestartPayload(raw json.RawMessage) (string, error) {
-	if len(bytes.TrimSpace(raw)) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return "", &actionError{code: errInvalidPayload, message: "payload must be a JSON object"}
 	}
 
-	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder := json.NewDecoder(bytes.NewReader(trimmed))
 	decoder.DisallowUnknownFields()
 	var payload serviceRestartPayload
 	if err := decoder.Decode(&payload); err != nil {
 		return "", &actionError{code: errInvalidPayload, message: "payload must contain only the service field"}
 	}
 	var extra any
-	if err := decoder.Decode(&extra); err == nil {
+	if err := decoder.Decode(&extra); err != io.EOF {
 		return "", &actionError{code: errInvalidPayload, message: "payload must contain exactly one JSON object"}
 	}
 	if payload.Service == "" {
