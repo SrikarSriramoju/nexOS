@@ -32,7 +32,7 @@ The socket is local-only. There is no TCP listener and no network-facing agent e
 - Socket mode: `0660`
 - Audit log: `/var/lib/nexos-agent/audit.jsonl`, mode `0600`
 
-The service uses a fixed `ExecStart` and a fixed `ExecStartPost` ownership change. No shell is involved.
+The root agent creates the socket, sets mode `0660`, and assigns the `nexos-agent-clients` group before it begins accepting connections. Socket ownership is therefore established synchronously inside the privileged process; the systemd unit does not use a separate `ExecStartPost` ownership command, avoiding a startup race between socket creation and post-start execution.
 
 ## Service hardening
 
@@ -58,7 +58,7 @@ Before Stage 2D can be marked VERIFIED:
 2. `go test -count=1 ./...` passes.
 3. The binary builds successfully.
 4. `systemd-analyze verify` accepts the unit.
-5. On a disposable Linux test environment, the service starts as root.
+5. On a disposable Linux test environment, the service starts as root without a socket-ownership startup race.
 6. `/run/nexos-agent.sock` is `root:nexos-agent-clients` with mode `0660`.
 7. A member of the client group can reach `ping`.
 8. A harmless `nexos-agent-test.service` can be restarted through the allow-listed action from an authorized caller.
