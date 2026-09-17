@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"os"
@@ -44,10 +45,6 @@ type ErrorResponse struct {
 	Message string `json:"message"`
 }
 
-var (
-	ErrInvalidRequest = errors.New("invalid request")
-)
-
 func main() {
 	socketPath := flag.String("socket", "/run/nexos-agent.sock", "Unix domain socket path")
 	flag.Parse()
@@ -77,6 +74,7 @@ func main() {
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(stop)
 
 	var wg sync.WaitGroup
 	go func() {
@@ -111,8 +109,7 @@ func handleConnection(conn net.Conn) {
 	defer conn.Close()
 	_ = conn.SetReadDeadline(time.Now().Add(readTimeout))
 
-	reader := bufio.NewReader(ioLimitedReader(conn, maxRequestSize))
-	decoder := json.NewDecoder(reader)
+	decoder := json.NewDecoder(io.LimitReader(conn, maxRequestSize))
 	decoder.DisallowUnknownFields()
 
 	var request Request
@@ -123,6 +120,20 @@ func handleConnection(conn net.Conn) {
 			Error: &ErrorResponse{
 				Code:    "INVALID_JSON",
 				Message: "request must contain one valid JSON object",
+			},
+		})
+		return
+	}
+
+	var extra any
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+		writeResponse(conn, Response{
+			Version:   protocolVersion,
+			RequestID: request.RequestID,
+			OK:        false,
+			Error: &ErrorResponse{
+				Code:    "INVALID_REQUEST",
+				Message: "request must contain exactly one JSON object",
 			},
 		})
 		return
@@ -204,8 +215,8 @@ func validateSocketPath(path string) error {
 	if strings.TrimSpace(path) == "" {
 		return fmt.Errorf("socket path is required")
 	}
-	if strings.Contains(path, "://") || strings.Contains(path, "tcp") {
-		return fmt.Errorf("TCP/network socket paths are forbidden")
+	if strings.Contains(path, "://") {
+		return fmt.Errorf("network socket URLs are forbidden")
 	}
 	if !filepath.IsAbs(path) {
 		return fmt.Errorf("socket path must be absolute")
@@ -219,27 +230,4 @@ func writeResponse(conn net.Conn, response Response) {
 	if err := encoder.Encode(response); err != nil {
 		log.Printf("response write error: %v", err)
 	}
-}
-
-type limitedReader struct {
-	r     *bufio.Reader
-	limit int
-	read  int
-}
-
-func ioLimitedReader(conn net.Conn, limit int) *limitedReader {
-	return &limitedReader{r: bufio.NewReader(conn), limit: limit}
-}
-
-func (r *limitedReader) Read(p []byte) (int, error) {
-	if r.read >= r.limit {
-		return 0, fmt.Errorf("request exceeds maximum size")
-	}
-	remaining := r.limit - r.read
-	if len(p) > remaining {
-		p = p[:remaining]
-	}
-	n, err := r.r.Read(p)
-	r.read += n
-	return n, err
 }
