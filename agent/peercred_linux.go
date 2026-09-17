@@ -42,5 +42,9 @@ func getPeerCredentials(conn net.Conn) (PeerCredentials, error) {
 		return PeerCredentials{}, fmt.Errorf("peer credentials unavailable")
 	}
 
-	return PeerCredentials{PID: creds.Pid, UID: creds.Uid, GID: creds.Gid}, nil
+	return PeerCredentials{
+		PID: uint32(creds.Pid),
+		UID: creds.Uid,
+		GID: creds.Gid,
+	}, nil
 }
