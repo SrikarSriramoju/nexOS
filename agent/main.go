@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -23,6 +24,7 @@ const (
 	protocolVersion = "v1"
 	maxRequestSize = 64 * 1024
 	readTimeout    = 5 * time.Second
+	defaultSocketGroup = "nexos-agent-clients"
 )
 
 type Request struct {
@@ -49,10 +51,15 @@ type ErrorResponse struct {
 
 func main() {
 	socketPath := flag.String("socket", "/run/nexos-agent.sock", "Unix domain socket path")
+	socketGroup := flag.String("socket-group", defaultSocketGroup, "Unix socket group")
 	flag.Parse()
 
 	if err := validateSocketPath(*socketPath); err != nil {
 		log.Fatalf("invalid socket path: %v", err)
+	}
+	groupID, err := lookupGroupID(*socketGroup)
+	if err != nil {
+		log.Fatalf("invalid socket group: %v", err)
 	}
 
 	if err := os.Remove(*socketPath); err != nil && !os.IsNotExist(err) {
@@ -70,6 +77,9 @@ func main() {
 
 	if err := os.Chmod(*socketPath, 0660); err != nil {
 		log.Fatalf("set socket permissions: %v", err)
+	}
+	if err := os.Chown(*socketPath, 0, groupID); err != nil {
+		log.Fatalf("set socket ownership: %v", err)
 	}
 
 	log.Printf("nexos-agent started version=%s socket=%s", protocolVersion, *socketPath)
@@ -110,6 +120,22 @@ func main() {
 			handleConnection(conn, registry, audit)
 		}()
 	}
+}
+
+func lookupGroupID(groupName string) (int, error) {
+	groupName = strings.TrimSpace(groupName)
+	if groupName == "" {
+		return 0, fmt.Errorf("socket group is required")
+	}
+	group, err := user.LookupGroup(groupName)
+	if err != nil {
+		return 0, fmt.Errorf("lookup group %q: %w", groupName, err)
+	}
+	gid, err := strconv.Atoi(group.Gid)
+	if err != nil || gid < 0 {
+		return 0, fmt.Errorf("invalid gid %q for group %q", group.Gid, groupName)
+	}
+	return gid, nil
 }
 
 func handleConnection(conn net.Conn, registry *ActionRegistry, audit *AuditLogger) {
