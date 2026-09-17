@@ -120,7 +120,7 @@ func handleConnection(conn net.Conn) {
 			Version: protocolVersion,
 			OK:      false,
 			Error: &ErrorResponse{
-				Code:    "INVALID_JSON",
+				Code:    errInvalidJSON,
 				Message: "request must contain one valid JSON object",
 			},
 		})
@@ -134,7 +134,7 @@ func handleConnection(conn net.Conn) {
 			RequestID: request.RequestID,
 			OK:        false,
 			Error: &ErrorResponse{
-				Code:    "INVALID_REQUEST",
+				Code:    errInvalidRequest,
 				Message: "request must contain exactly one JSON object",
 			},
 		})
@@ -147,20 +147,20 @@ func handleConnection(conn net.Conn) {
 			RequestID: request.RequestID,
 			OK:        false,
 			Error: &ErrorResponse{
-				Code:    "INVALID_REQUEST",
+				Code:    errInvalidRequest,
 				Message: err.Error(),
 			},
 		})
 		return
 	}
 
-	if request.Action != "ping" {
+	if request.Action != actionPing {
 		writeResponse(conn, Response{
 			Version:   protocolVersion,
 			RequestID: request.RequestID,
 			OK:        false,
 			Error: &ErrorResponse{
-				Code:    "NOT_IMPLEMENTED",
+				Code:    errNotImplemented,
 				Message: "action is not implemented in Stage 1",
 			},
 		})
@@ -177,7 +177,7 @@ func handleConnection(conn net.Conn) {
 			RequestID: request.RequestID,
 			OK:        false,
 			Error: &ErrorResponse{
-				Code:    "INVALID_PAYLOAD",
+				Code:    errInvalidPayload,
 				Message: "payload must be a JSON object",
 			},
 		})
