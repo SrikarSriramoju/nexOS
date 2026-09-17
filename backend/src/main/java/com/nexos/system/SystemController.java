@@ -12,17 +12,19 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/system")
 public class SystemController {
-
     private final SystemMetricsService metrics;
     private final FileService fileService;
     private final NetworkInterfaceService networkInterfaces;
     private final GpuMetricsService gpuMetrics;
+    private final ThermalMetricsService thermalMetrics;
 
-    public SystemController(SystemMetricsService metrics, FileService fileService, NetworkInterfaceService networkInterfaces, GpuMetricsService gpuMetrics) {
+    public SystemController(SystemMetricsService metrics, FileService fileService, NetworkInterfaceService networkInterfaces,
+                            GpuMetricsService gpuMetrics, ThermalMetricsService thermalMetrics) {
         this.metrics = metrics;
         this.fileService = fileService;
         this.networkInterfaces = networkInterfaces;
         this.gpuMetrics = gpuMetrics;
+        this.thermalMetrics = thermalMetrics;
     }
 
     @GetMapping("/info")
@@ -62,6 +64,7 @@ public class SystemController {
     public Map<String, Object> hardware() {
         Map<String, Object> body = new HashMap<>();
         body.put("gpus", gpuMetrics.getGpuMetrics());
+        body.put("cpuTemperatures", thermalMetrics.getCpuTemperatures());
         body.put("systemPower", gpuMetrics.getSystemPower());
         return body;
     }
