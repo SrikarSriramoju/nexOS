@@ -79,6 +79,8 @@ sudo systemctl start nexos-agent.service
 sudo systemctl status nexos-agent.service --no-pager
 ```
 
+The agent creates `/run/nexos-agent.sock`, sets mode `0660`, and resolves/chowns the socket to the configured `nexos-agent-clients` group before accepting connections. Socket ownership is performed inside the root agent process rather than through a separate `ExecStartPost`, avoiding a startup race between socket creation and systemd post-start commands.
+
 Check the socket boundary:
 
 ```bash
@@ -86,8 +88,7 @@ sudo stat -c '%A %U:%G %n' /run/nexos-agent.sock
 sudo ss -xl | grep nexos-agent.sock
 ```
 
-Expected socket permissions after `ExecStartPost` are `root:nexos-agent-clients`
-with mode `0660`.
+Expected socket permissions are `root:nexos-agent-clients` with mode `0660`.
 
 Verify that the agent has no TCP listener. The service also uses
 `PrivateNetwork=yes` and `RestrictAddressFamilies=AF_UNIX`.
