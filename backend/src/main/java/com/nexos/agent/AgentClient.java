@@ -7,12 +7,15 @@ import org.springframework.stereotype.Component;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.net.StandardProtocolFamily;
 import java.net.UnixDomainSocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.channels.SelectionKey;
 import java.nio.channels.Selector;
 import java.nio.channels.SocketChannel;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Iterator;
 import java.util.UUID;
 
 /**
@@ -24,6 +27,7 @@ public class AgentClient {
     private static final String PROTOCOL_VERSION = "v1";
     private static final int MAX_REQUEST_BYTES = 64 * 1024;
     private static final int MAX_RESPONSE_BYTES = 64 * 1024;
+    private static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(5);
     private static final String DEFAULT_SOCKET = "/run/nexos-agent.sock";
 
     private final ObjectMapper objectMapper;
@@ -86,8 +90,8 @@ public class AgentClient {
             throw new IllegalArgumentException("agent request exceeds size limit");
         }
 
-        try (SocketChannel channel = SocketChannel.open(UnixDomainSocketAddress.of(socketPath))) {
-            channel.configureBlocking(true);
+        try (SocketChannel channel = SocketChannel.open(StandardProtocolFamily.UNIX)) {
+            channel.connect(UnixDomainSocketAddress.of(socketPath));
             writeFully(channel, requestBytes);
             channel.shutdownOutput();
             byte[] responseBytes = readBounded(channel, MAX_RESPONSE_BYTES, timeout);
@@ -133,40 +137,55 @@ public class AgentClient {
         }
     }
 
+    /**
+     * Reads without blocking past the configured deadline. SocketChannel has no
+     * portable read timeout, so the channel is switched to non-blocking mode and
+     * a Selector supplies the timeout boundary.
+     */
     private static byte[] readBounded(SocketChannel channel, int maxBytes, Duration timeout) throws IOException {
+        channel.configureBlocking(false);
+        long deadline = System.nanoTime() + timeout.toNanos();
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ByteBuffer buffer = ByteBuffer.allocate(4096);
+
         try (Selector selector = Selector.open()) {
-            channel.configureBlocking(false);
             channel.register(selector, SelectionKey.OP_READ);
-            long deadline = System.nanoTime() + timeout.toNanos();
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            ByteBuffer buffer = ByteBuffer.allocate(4096);
             while (true) {
                 long remainingNanos = deadline - System.nanoTime();
                 if (remainingNanos <= 0) {
                     throw new IOException("agent response timeout");
                 }
-                long waitMs = Math.max(1, (remainingNanos + 999_999) / 1_000_000);
-                if (selector.select(waitMs) == 0) {
-                    continue;
+                long timeoutMillis = Math.max(1, (remainingNanos + 999_999) / 1_000_000);
+                if (selector.select(timeoutMillis) == 0) {
+                    throw new IOException("agent response timeout");
                 }
-                int available = channel.read(buffer);
-                if (available < 0) {
-                    break;
+
+                Iterator<SelectionKey> keys = selector.selectedKeys().iterator();
+                while (keys.hasNext()) {
+                    SelectionKey key = keys.next();
+                    keys.remove();
+                    if (!key.isReadable()) {
+                        continue;
+                    }
+
+                    int read = channel.read(buffer);
+                    if (read < 0) {
+                        return out.toByteArray();
+                    }
+                    if (read == 0) {
+                        continue;
+                    }
+
+                    buffer.flip();
+                    if (out.size() + buffer.remaining() > maxBytes) {
+                        throw new IOException("agent response exceeds size limit");
+                    }
+                    while (buffer.hasRemaining()) {
+                        out.write(buffer.get());
+                    }
+                    buffer.clear();
                 }
-                if (available == 0) {
-                    continue;
-                }
-                buffer.flip();
-                int nextSize = out.size() + buffer.remaining();
-                if (nextSize > maxBytes) {
-                    throw new IOException("agent response exceeds size limit");
-                }
-                byte[] chunk = new byte[buffer.remaining()];
-                buffer.get(chunk);
-                out.writeBytes(chunk);
-                buffer.clear();
             }
-            return out.toByteArray();
         }
     }
 
