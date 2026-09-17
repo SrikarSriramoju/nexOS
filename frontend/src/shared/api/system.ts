@@ -9,7 +9,7 @@ export interface SystemInfo {
 }
 
 export interface SystemStats {
-  cpu: number                    // 0..1 fraction
+  cpu: number
   memoryUsedBytes: number
   memoryTotalBytes: number
   storageUsedBytes: number
@@ -18,7 +18,23 @@ export interface SystemStats {
   networkTxBytes: number
 }
 
+export interface StorageStats {
+  totalBytes: number
+  usedBytes: number
+  freeBytes: number
+}
+
+export interface NetworkInterfaceInfo {
+  name: string
+  linkUp: boolean
+  addresses: string[]
+  rxBytes: number
+  txBytes: number
+}
+
 export const systemApi = {
-  info:  () => apiClient.get<SystemInfo>('/api/system/info'),
+  info: () => apiClient.get<SystemInfo>('/api/system/info'),
   stats: () => apiClient.get<SystemStats>('/api/system/stats'),
+  storage: () => apiClient.get<StorageStats>('/api/system/storage'),
+  networkInterfaces: () => apiClient.get<NetworkInterfaceInfo[]>('/api/system/network/interfaces'),
 }
