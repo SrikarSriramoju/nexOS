@@ -16,11 +16,13 @@ public class SystemController {
     private final SystemMetricsService metrics;
     private final FileService fileService;
     private final NetworkInterfaceService networkInterfaces;
+    private final GpuMetricsService gpuMetrics;
 
-    public SystemController(SystemMetricsService metrics, FileService fileService, NetworkInterfaceService networkInterfaces) {
+    public SystemController(SystemMetricsService metrics, FileService fileService, NetworkInterfaceService networkInterfaces, GpuMetricsService gpuMetrics) {
         this.metrics = metrics;
         this.fileService = fileService;
         this.networkInterfaces = networkInterfaces;
+        this.gpuMetrics = gpuMetrics;
     }
 
     @GetMapping("/info")
@@ -52,6 +54,15 @@ public class SystemController {
             n -> { body.put("networkRxBytes", n.rxBytes()); body.put("networkTxBytes", n.txBytes()); },
             () -> { body.put("networkRxBytes", 0L); body.put("networkTxBytes", 0L); }
         );
+        return body;
+    }
+
+    @GetMapping("/hardware")
+    @PreAuthorize("hasAnyRole('ADMIN','OPERATOR','VIEWER')")
+    public Map<String, Object> hardware() {
+        Map<String, Object> body = new HashMap<>();
+        body.put("gpus", gpuMetrics.getGpuMetrics());
+        body.put("systemPower", gpuMetrics.getSystemPower());
         return body;
     }
 
