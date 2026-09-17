@@ -116,6 +116,13 @@ func TestPingOverUnixSocket(t *testing.T) {
 	if err := json.NewEncoder(conn).Encode(request); err != nil {
 		t.Fatalf("encode request: %v", err)
 	}
+	if unixConn, ok := conn.(*net.UnixConn); ok {
+		if err := unixConn.CloseWrite(); err != nil {
+			t.Fatalf("close request side: %v", err)
+		}
+	} else {
+		t.Fatal("expected Unix connection")
+	}
 
 	connReader := bufio.NewReader(conn)
 	var response Response
