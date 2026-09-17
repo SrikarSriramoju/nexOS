@@ -6,13 +6,9 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
-import org.springframework.security.authentication.TestingAuthenticationToken;
-import org.springframework.security.core.context.SecurityContextHolder;
 
-import com.nexos.auth.User;
-import org.springframework.security.web.method.annotation.AuthorizationDeniedException;
-
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
@@ -50,10 +46,10 @@ class AgentOperationsControllerTest {
     @Test
     void forbiddenAgentOperationReturnsForbidden() {
         AgentOperationsController controller = new AgentOperationsController(agentOperations);
-        when(agentOperations.restartService("nexos-agent-test.service"))
+        when(agentOperations.restartService("ssh.service"))
                 .thenThrow(new AgentException("agent error [FORBIDDEN]: service is not allowed"));
 
-        var response = controller.restartService("nexos-agent-test.service");
+        var response = controller.restartService("ssh.service");
 
         assertEquals(HttpStatus.FORBIDDEN, response.getStatusCode());
         assertEquals(java.util.Map.of("error", "agent refused the requested operation"), response.getBody());
