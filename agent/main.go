@@ -75,9 +75,12 @@ func main() {
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 	defer signal.Stop(stop)
 
+	shutdown := make(chan struct{})
 	var wg sync.WaitGroup
+
 	go func() {
 		<-stop
+		close(shutdown)
 		_ = listener.Close()
 	}()
 
@@ -85,7 +88,7 @@ func main() {
 		conn, err := listener.Accept()
 		if err != nil {
 			select {
-			case <-stop:
+			case <-shutdown:
 				wg.Wait()
 				_ = os.Remove(*socketPath)
 				log.Printf("nexos-agent stopped")
