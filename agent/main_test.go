@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -62,6 +63,28 @@ func TestValidateRequest(t *testing.T) {
 				t.Fatalf("validateRequest() error = %v, wantErr %v", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestLookupGroupID(t *testing.T) {
+	currentGroup, err := user.Current()
+	if err != nil {
+		t.Fatalf("current user lookup: %v", err)
+	}
+	group, err := user.LookupGroupId(currentGroup.Gid)
+	if err != nil {
+		t.Fatalf("current group lookup: %v", err)
+	}
+	gid, err := lookupGroupID(group.Name)
+	if err != nil {
+		t.Fatalf("lookupGroupID() error = %v", err)
+	}
+	if gid <= 0 {
+		t.Fatalf("lookupGroupID() returned invalid gid %d", gid)
+	}
+
+	if _, err := lookupGroupID("nexos-agent-group-that-does-not-exist"); err == nil {
+		t.Fatal("expected unknown group to be rejected")
 	}
 }
 
