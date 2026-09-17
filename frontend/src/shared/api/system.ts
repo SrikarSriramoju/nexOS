@@ -32,9 +32,34 @@ export interface NetworkInterfaceInfo {
   txBytes: number
 }
 
+export interface GpuMetrics {
+  id: string
+  name: string
+  vendor: string
+  type: 'Integrated' | 'Dedicated' | string
+  utilizationPercent: number | null
+  vramUsedBytes: number | null
+  vramTotalBytes: number | null
+  temperatureC: number | null
+  powerWatts: number | null
+  driver: string
+  powerLimitWatts: number | null
+}
+
+export interface SystemPower {
+  watts: number | null
+  source: string
+}
+
+export interface HardwareMetrics {
+  gpus: GpuMetrics[]
+  systemPower: SystemPower
+}
+
 export const systemApi = {
   info: () => apiClient.get<SystemInfo>('/api/system/info'),
   stats: () => apiClient.get<SystemStats>('/api/system/stats'),
   storage: () => apiClient.get<StorageStats>('/api/system/storage'),
   networkInterfaces: () => apiClient.get<NetworkInterfaceInfo[]>('/api/system/network/interfaces'),
+  hardware: () => apiClient.get<HardwareMetrics>('/api/system/hardware'),
 }
