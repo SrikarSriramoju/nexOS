@@ -81,6 +81,7 @@ func main() {
 	shutdown := make(chan struct{})
 	var wg sync.WaitGroup
 	registry := NewActionRegistry()
+	audit := NewAuditLogger(configuredAuditPath())
 
 	go func() {
 		<-stop
@@ -106,12 +107,12 @@ func main() {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			handleConnection(conn, registry)
+			handleConnection(conn, registry, audit)
 		}()
 	}
 }
 
-func handleConnection(conn net.Conn, registry *ActionRegistry) {
+func handleConnection(conn net.Conn, registry *ActionRegistry, audit *AuditLogger) {
 	defer conn.Close()
 	_ = conn.SetReadDeadline(time.Now().Add(readTimeout))
 
@@ -164,6 +165,15 @@ func handleConnection(conn net.Conn, registry *ActionRegistry) {
 
 	ctx, cancel := contextForAction(request.Action)
 	defer cancel()
+
+	privileged := request.Action == actionServiceRestart
+	if privileged {
+		if err := audit.Record(AuditEvent{RequestID: request.RequestID, Action: request.Action, UserID: request.UserID, Role: request.Role, PeerPID: peer.PID, PeerUID: peer.UID, PeerGID: peer.GID, Phase: "before", Outcome: "accepted"}); err != nil {
+			writeResponse(conn, Response{Version: protocolVersion, RequestID: request.RequestID, OK: false, Error: &ErrorResponse{Code: errInternalError, Message: "privileged action audit is unavailable"}})
+			return
+		}
+	}
+
 	data, err := handler(ctx, request)
 	if err != nil {
 		code := errInternalError
@@ -171,8 +181,19 @@ func handleConnection(conn net.Conn, registry *ActionRegistry) {
 		if errors.As(err, &actionErr) {
 			code = actionErr.code
 		}
+		if privileged {
+			if auditErr := audit.Record(AuditEvent{RequestID: request.RequestID, Action: request.Action, UserID: request.UserID, Role: request.Role, PeerPID: peer.PID, PeerUID: peer.UID, PeerGID: peer.GID, Phase: "after", Outcome: "failed", ErrorCode: code}); auditErr != nil {
+				log.Printf("audit write failed request=%s action=%s: %v", request.RequestID, request.Action, auditErr)
+			}
+		}
 		writeResponse(conn, Response{Version: protocolVersion, RequestID: request.RequestID, OK: false, Error: &ErrorResponse{Code: code, Message: err.Error()}})
 		return
+	}
+
+	if privileged {
+		if auditErr := audit.Record(AuditEvent{RequestID: request.RequestID, Action: request.Action, UserID: request.UserID, Role: request.Role, PeerPID: peer.PID, PeerUID: peer.UID, PeerGID: peer.GID, Phase: "after", Outcome: "success"}); auditErr != nil {
+			log.Printf("audit write failed request=%s action=%s: %v", request.RequestID, request.Action, auditErr)
+		}
 	}
 
 	writeResponse(conn, Response{Version: protocolVersion, RequestID: request.RequestID, OK: true, Data: data})
