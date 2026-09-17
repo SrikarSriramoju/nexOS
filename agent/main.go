@@ -79,6 +79,7 @@ func main() {
 
 	shutdown := make(chan struct{})
 	var wg sync.WaitGroup
+	registry := NewActionRegistry()
 
 	go func() {
 		<-stop
@@ -104,12 +105,12 @@ func main() {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			handleConnection(conn)
+			handleConnection(conn, registry)
 		}()
 	}
 }
 
-func handleConnection(conn net.Conn) {
+func handleConnection(conn net.Conn, registry *ActionRegistry) {
 	defer conn.Close()
 	_ = conn.SetReadDeadline(time.Now().Add(readTimeout))
 
@@ -154,21 +155,33 @@ func handleConnection(conn net.Conn) {
 		return
 	}
 
-	if request.Action != actionPing {
-		writeResponse(conn, Response{Version: protocolVersion, RequestID: request.RequestID, OK: false, Error: &ErrorResponse{Code: errNotImplemented, Message: "action is not implemented in Stage 2B"}})
+	handler, ok := registry.Handler(request.Action)
+	if !ok {
+		writeResponse(conn, Response{Version: protocolVersion, RequestID: request.RequestID, OK: false, Error: &ErrorResponse{Code: errNotImplemented, Message: "action is not implemented"}})
 		return
 	}
 
-	if request.Payload == nil || string(request.Payload) == "null" {
-		request.Payload = json.RawMessage(`{}`)
-	}
-	var payload map[string]any
-	if err := json.Unmarshal(request.Payload, &payload); err != nil || payload == nil {
-		writeResponse(conn, Response{Version: protocolVersion, RequestID: request.RequestID, OK: false, Error: &ErrorResponse{Code: errInvalidPayload, Message: "payload must be a JSON object"}})
+	ctx := contextForAction(request.Action)
+	data, err := handler(ctx, request)
+	if err != nil {
+		code := errInternalError
+		var actionErr *actionError
+		if errors.As(err, &actionErr) {
+			code = actionErr.code
+		}
+		writeResponse(conn, Response{Version: protocolVersion, RequestID: request.RequestID, OK: false, Error: &ErrorResponse{Code: code, Message: err.Error()}})
 		return
 	}
 
-	writeResponse(conn, Response{Version: protocolVersion, RequestID: request.RequestID, OK: true, Data: map[string]any{"pong": true}})
+	writeResponse(conn, Response{Version: protocolVersion, RequestID: request.RequestID, OK: true, Data: data})
+}
+
+func contextForAction(action string) context.Context {
+	if action == actionServiceRestart {
+		ctx, _ := context.WithTimeout(context.Background(), 10*time.Second)
+		return ctx
+	}
+	return context.Background()
 }
 
 func configuredAllowedPeerUID() (uint32, bool) {
@@ -185,23 +198,43 @@ func configuredAllowedPeerUID() (uint32, bool) {
 }
 
 func validateRequest(request Request) error {
-	if request.Version != protocolVersion { return fmt.Errorf("unsupported protocol version") }
-	if request.RequestID == "" || len(request.RequestID) > 128 { return fmt.Errorf("requestId is required and must be at most 128 characters") }
-	if strings.TrimSpace(request.Action) == "" || len(request.Action) > 128 { return fmt.Errorf("action is required and must be at most 128 characters") }
-	if request.UserID != "" && len(request.UserID) > 128 { return fmt.Errorf("userId must be at most 128 characters") }
-	if request.Role != "" && len(request.Role) > 64 { return fmt.Errorf("role must be at most 64 characters") }
-	if request.Payload != nil && len(request.Payload) > maxRequestSize { return fmt.Errorf("payload exceeds request size limit") }
+	if request.Version != protocolVersion {
+		return fmt.Errorf("unsupported protocol version")
+	}
+	if request.RequestID == "" || len(request.RequestID) > 128 {
+		return fmt.Errorf("requestId is required and must be at most 128 characters")
+	}
+	if strings.TrimSpace(request.Action) == "" || len(request.Action) > 128 {
+		return fmt.Errorf("action is required and must be at most 128 characters")
+	}
+	if request.UserID != "" && len(request.UserID) > 128 {
+		return fmt.Errorf("userId must be at most 128 characters")
+	}
+	if request.Role != "" && len(request.Role) > 64 {
+		return fmt.Errorf("role must be at most 64 characters")
+	}
+	if request.Payload != nil && len(request.Payload) > maxRequestSize {
+		return fmt.Errorf("payload exceeds request size limit")
+	}
 	return nil
 }
 
 func validateSocketPath(path string) error {
-	if strings.TrimSpace(path) == "" { return fmt.Errorf("socket path is required") }
-	if strings.Contains(path, "://") { return fmt.Errorf("network socket URLs are forbidden") }
-	if !filepath.IsAbs(path) { return fmt.Errorf("socket path must be absolute") }
+	if strings.TrimSpace(path) == "" {
+		return fmt.Errorf("socket path is required")
+	}
+	if strings.Contains(path, "://") {
+		return fmt.Errorf("network socket URLs are forbidden")
+	}
+	if !filepath.IsAbs(path) {
+		return fmt.Errorf("socket path must be absolute")
+	}
 	return nil
 }
 
 func writeResponse(conn net.Conn, response Response) {
 	_ = conn.SetWriteDeadline(time.Now().Add(readTimeout))
-	if err := json.NewEncoder(conn).Encode(response); err != nil { log.Printf("response write error: %v", err) }
+	if err := json.NewEncoder(conn).Encode(response); err != nil {
+		log.Printf("response write error: %v", err)
+	}
 }
