@@ -11,19 +11,16 @@ const (
 
 // authorizeAction is the agent-side defense-in-depth policy. The backend
 // remains responsible for authenticating the user and enforcing application
-// RBAC. The agent must independently deny privileged actions unless the
-// propagated role is permitted.
+// RBAC. The agent independently validates caller identity and, for privileged
+// actions, will require an allowed role before execution.
 func authorizeAction(request Request) error {
-	role := Role(request.Role)
+	if request.UserID == "" {
+		return unauthorizedError("caller identity is required")
+	}
 
 	switch request.Action {
 	case actionPing:
-		if request.UserID == "" {
-			return unauthorizedError("caller identity is required")
-		}
-		if role != RoleAdmin && role != RoleOperator && role != RoleViewer {
-			return unauthorizedError("caller role is invalid")
-		}
+		// Ping is non-privileged. A valid caller identity is sufficient.
 		return nil
 	default:
 		// Unknown and not-yet-implemented actions never receive authorization.
