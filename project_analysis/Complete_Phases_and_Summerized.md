@@ -70,42 +70,13 @@ Backend tests and frontend production build passed. Repository artifacts and bas
 
 The `/DATA` file manager was verified for listing, upload, download, folder creation, rename/move, delete, refresh, timestamp display, and frontend/backend path-contract consistency.
 
-The final navigation fix normalizes frontend folder paths as backend-relative paths, preventing requests such as `/Srikar` from being rejected by the filesystem sandbox.
-
 **Primary task:** `task-01-files-upload-download.md`
 
 ### Resumed Phase 2 — Auth and Session Correctness
 
 **Status: VERIFIED**
 
-**Goal:** Make authentication reliable in local HTTP development and secure in HTTPS deployment.
-
-**Completed scope**
-
-- refresh cookie uses `HttpOnly`
-- refresh cookie uses `SameSite=Strict`
-- `Secure` is enabled according to the connection security state, allowing local HTTP development
-- refresh-token rotation implemented
-- old refresh sessions are revoked during rotation
-- logout revokes the refresh session and clears the cookie
-- `/api/auth/me` works with the access JWT
-- browser reload can restore authentication through the refresh cookie
-- password-change endpoint is implemented
-- password changes revoke the user's existing sessions
-- frontend auth flow restores the session when the in-memory access token is unavailable
-- backend tests pass
-- frontend lint and production build pass
-- manual password-change test returned `200 OK`
-
-**Verification evidence**
-
-- local HTTP login works
-- refresh endpoint returned `200 OK`
-- refresh response set a 30-day `refresh_token` cookie with `HttpOnly; SameSite=Strict` and no `Secure` flag on local HTTP
-- `/api/auth/me` returned `200 OK`
-- browser reload restored the authenticated session
-- logout returned the browser to `/login`
-- password-change request returned `200 OK`
+Authentication/session behavior was implemented and manually verified for local HTTP development and secure HTTPS deployment, including refresh-cookie behavior, token rotation, logout invalidation, reload restoration, password changes, and frontend retry behavior.
 
 **Primary task:** `task-07-auth-session-cookie-fixes.md`
 
@@ -113,61 +84,62 @@ The final navigation fix normalizes frontend folder paths as backend-relative pa
 
 **Status: VERIFIED**
 
-**Goal:** Strengthen file operations against traversal/symlink attacks, unsafe uploads, resource abuse, and missing audit records.
+The file-management layer was hardened against traversal/symlink attacks, unsafe uploads, resource abuse, and missing audit records. Automated security tests and runtime startup verification passed.
 
-**Completed implementation**
-
-- `PathSandbox` performs lexical and real-path validation, including validation of the nearest existing ancestor for new paths.
-- filesystem operations revalidate paths before performing the operation to mitigate symlink/path substitution attacks.
-- hidden filesystem names are blocked consistently for protected file operations and hidden files are excluded from directory listings.
-- path-navigation components `.` and `..` retain traversal-error precedence instead of being misclassified as hidden files.
-- risky executable/script extensions are blocked by default, including `exe`, `dll`, `bat`, `cmd`, `sh`, `bash`, `py`, `pl`, `rb`, `msi`, `scr`, `pif`, `com`, `vbs`, `ps1`, `so`, `dylib`, and `app`.
-- an optional extension allow-list can be configured through `NEXOS_ALLOWED_EXTENSIONS`.
-- upload size is configurable and defaults to 100 MB.
-- Spring multipart request limits are aligned with the filesystem upload limit.
-- oversized multipart uploads are returned as HTTP `413 Payload Too Large`.
-- append-only JSONL audit logging records filesystem mutation/download events with timestamp, user, action, target, result, source IP, and optional metadata.
-- audit storage is protected with owner-only POSIX permissions where supported, and audit-write failures do not break the primary filesystem operation.
-- authenticated user/source-IP context is propagated into the file-service audit layer.
-
-**Verification evidence**
-
-- backend `./mvnw clean test`: **128 tests, 0 failures, 0 errors, 0 skipped**
-- backend `./mvnw -q test`: passed
-- frontend lint: passed
-- frontend production build: passed
-- symlink/path traversal tests: passed
-- hidden-file security tests: passed
-- blocked-extension tests: passed
-- allow-list tests: passed
-- maximum-upload-size tests: passed
-- audit event/JSONL/permission tests: passed
-- manual normal file upload: passed
-- manual hidden-file/folder operation: rejected with `400 Bad Request`
-- manual oversized upload: rejected with `413 Payload Too Large`
-- backend runtime startup: passed
-- SQLite connection and JPA initialization: passed
-- Hibernate automatically detected `SQLiteDialect` after removing the invalid explicit dialect configuration
-- Spring Boot/Tomcat started successfully on port 8080
-- graceful shutdown completed successfully during manual testing
-
-**Startup fix during Phase 3**
-
-The backend initially failed to start because `application.yml` explicitly configured `org.hibernate.community.dialects.SQLiteDialect`, which could not be resolved at runtime. The explicit dialect configuration was removed, allowing Hibernate 7 to detect the SQLite dialect automatically. SQLite JDBC connectivity was already functioning correctly.
+**Verification evidence:** backend clean test completed with **128 tests, 0 failures, 0 errors, 0 skipped**; frontend lint/build passed; filesystem security tests and runtime startup passed.
 
 **Primary task:** `task-05-file-service-hardening-audit.md`
 
-### Resumed Phase 4 — System, Storage, Network, and Settings UI
+### Resumed Phase 4 — System, Storage, Network, Settings, and Hardware Telemetry
 
-**Status: PLANNED — NEXT**
+**Status: VERIFIED**
 
-**Goal:** Turn the disabled management pages into real, authenticated screens while keeping privileged writes out of Spring Boot.
+**Goal:** Turn the system-management screens into real authenticated interfaces and provide read-only host hardware telemetry without moving privileged system configuration into Spring Boot.
 
-**Scope:** `/system`, `/storage`, `/network`, `/settings`, system/network/storage read APIs, profile/password management, and role-aware navigation.
+**Completed scope:**
+
+- `/system`, `/storage`, `/network`, and `/settings` routes and UI
+- role-aware sidebar navigation
+- system information and live CPU/memory/storage/network metrics
+- storage statistics and `/DATA` browsing
+- per-interface network information
+- profile and password management
+- server-side RBAC for Phase 4 read endpoints and settings operations
+- integrated and dedicated GPU detection/status
+- GPU utilization where exposed by Linux
+- GPU VRAM used/total where exposed
+- GPU temperature where exposed
+- GPU power draw where exposed
+- NVIDIA `nvidia-smi` telemetry for supported NVIDIA drivers
+- CPU thermal monitoring through Linux thermal zones with `coretemp`, `k10temp`, and `zenpower` hwmon fallback
+- system battery-side power telemetry when Linux exposes it
+- Dashboard Hardware Telemetry section showing CPU and GPU usage, power, status, thermal readings and VRAM
+- explicit `Unavailable` handling instead of fabricated telemetry
+
+**Hardware telemetry behavior and reasons for unavailable values:**
+
+Linux does not provide one universal telemetry interface that guarantees utilization, VRAM, power and temperature for every GPU. The values depend on the GPU vendor, kernel driver, firmware, hardware generation, and which sensor interfaces the driver exposes. Therefore NexOS reports `Unavailable` when a reliable metric is not exposed instead of estimating or fabricating it.
+
+On the development Dell G15, the NVIDIA RTX 3050 exposes utilization, power, temperature and VRAM through `nvidia-smi`, so those values are available. The Intel integrated GPU is detected and reported as online, but the current Linux `i915`/sysfs interfaces used by NexOS do not expose all of the requested utilization, power, thermal and dedicated-VRAM metrics in a reliable common form, so those fields remain `Unavailable`. This is expected behavior rather than a telemetry failure.
+
+CPU thermal readings are available through Linux thermal-zone/hwmon interfaces. Multiple sensors can exist because Linux may expose package, core, SoC, firmware, or related thermal sensors; NexOS reports the CPU-relevant sensors it can identify rather than assuming every thermal zone is a CPU sensor.
+
+System power is explicitly described as **battery-side power, not wall power**. On laptops, `power_now` or voltage/current from the battery interface measures battery-side charge/discharge power and does not represent exact electrical consumption at the AC wall outlet. True wall-power measurement requires an external power meter.
+
+**Verification evidence:**
+
+- backend `./mvnw clean test`: **128 tests, 0 failures, 0 errors, 0 skipped**
+- frontend `npm run lint`: passed
+- frontend `npm run build`: passed
+- Dashboard hardware telemetry manually verified on the development Dell G15
+- CPU thermal telemetry observed successfully
+- NVIDIA RTX 3050 utilization, power, temperature and VRAM observed successfully
+- Intel integrated GPU detected and reported online with unsupported/unexposed metrics shown as `Unavailable`
+- system battery-side power telemetry observed successfully
+
+**Security boundary:** Phase 4 adds read-only system/hardware telemetry. Root-capable system, storage, network, terminal, and other privileged operations remain reserved for `nexos-agent`.
 
 **Primary task:** `task-02-system-storage-network-settings-pages.md`
-
-**Important architecture boundary:** read-only metrics may stay in Spring Boot. Operations that modify mounts, network state, system state, or other root-owned resources must use `nexos-agent` according to `../architectures/04-linux-bridge-architecture.md`.
 
 ### Resumed Phase 5 — Privileged `nexos-agent`
 
@@ -228,31 +200,31 @@ Add AI tools over already-authorized services. AI must inherit the logged-in use
 ## 5. Recommended Resumed Sequence
 
 ```text
-Phase 0  Baseline stabilization        VERIFIED
+Phase 0  Baseline stabilization                    VERIFIED
    ↓
-Phase 1  File Manager                  VERIFIED
+Phase 1  File Manager                              VERIFIED
    ↓
-Phase 2  Auth/session                  VERIFIED
+Phase 2  Auth/session                              VERIFIED
    ↓
-Phase 3  File hardening + audit        VERIFIED
+Phase 3  File hardening + audit                    VERIFIED
    ↓
-Phase 4  System/Storage/Network/Settings  NEXT
+Phase 4  System/Storage/Network/Settings/Hardware VERIFIED
    ↓
-Phase 5  nexos-agent
+Phase 5  nexos-agent                               PLANNED
    ↓
-Phase 6  Web Terminal
+Phase 6  Web Terminal                              PLANNED
    ↓
-Phase 7  Privileged Storage/Network
+Phase 7  Privileged Storage/Network                PLANNED
    ↓
-Phase 8  Docker/App Store hardening
+Phase 8  Docker/App Store hardening                PLANNED
    ↓
-Phase 9  Monitoring/Notifications/Backups
+Phase 9  Monitoring/Notifications/Backups          PLANNED
    ↓
-Phase 10 Production security gate
+Phase 10 Production security gate                  PLANNED
    ↓
-Phase 11 Reverse proxy + self-management
+Phase 11 Reverse proxy + self-management            PLANNED
    ↓
-Phase 12 AI ops assistant
+Phase 12 AI ops assistant                          PLANNED
 ```
 
 ## 6. Task Mapping
@@ -263,7 +235,7 @@ Phase 12 AI ops assistant
 | Phase 1 | `task-01-files-upload-download.md` | VERIFIED |
 | Phase 2 | `task-07-auth-session-cookie-fixes.md` | VERIFIED |
 | Phase 3 | `task-05-file-service-hardening-audit.md` | VERIFIED |
-| Phase 4 | `task-02-system-storage-network-settings-pages.md` | PLANNED — NEXT |
+| Phase 4 | `task-02-system-storage-network-settings-pages.md` | VERIFIED |
 | Phase 5 | `task-04-nexos-agent.md` | PLANNED |
 | Phase 6 | `task-03-web-terminal.md` | PLANNED |
 | Phase 7 | `task-02` + `task-04` + architecture docs | PLANNED |
@@ -286,9 +258,9 @@ Do not mark a phase `VERIFIED` simply because files were created.
 
 ## 8. Current Resume Point
 
-**Resumed Phase 4 — System, Storage, Network, and Settings UI** is now the next development phase.
+**Resumed Phase 4 — System, Storage, Network, Settings, and Hardware Telemetry** is complete and verified.
 
-Phase 3 is complete and verified. No Phase 4 implementation should be assumed to exist until it is verified against the repository.
+The next development phase is **Resumed Phase 5 — privileged `nexos-agent`**.
 
 ## 9. Decision Rule for Future Agents
 
