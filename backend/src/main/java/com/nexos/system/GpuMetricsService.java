@@ -67,13 +67,12 @@ public class GpuMetricsService {
                 .or(() -> read(device.resolve("uevent")).flatMap(this::parseProductName))
                 .orElseGet(() -> vendorName(vendor) + " GPU");
         String type = isLikelyIntegrated(device, vendor) ? "Integrated" : "Dedicated";
-        String status = read(card.resolve("status")).orElse("unknown");
         SensorValues sensors = readHwmon(device);
         Long vramUsed = readFirstLong(device, "mem_info_vram_used", "mem_info_vis_vram_used");
         Long vramTotal = readFirstLong(device, "mem_info_vram_total", "mem_info_vis_vram_total");
 
         return java.util.Optional.of(new GpuMetrics(card.getFileName().toString(), name, vendorName(vendor), type,
-                "connected".equalsIgnoreCase(status) ? "Online" : "Offline", null, vramUsed, vramTotal,
+                driver.isBlank() ? "Unavailable" : "Online", null, vramUsed, vramTotal,
                 sensors.temperatureC, sensors.powerWatts, driver, null));
     }
 
