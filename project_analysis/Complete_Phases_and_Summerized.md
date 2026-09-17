@@ -153,6 +153,15 @@ System power is explicitly described as **battery-side power, not wall power**. 
 
 **Current starting condition:** no existing `nexos-agent` implementation was found in the repository search; Phase 5 therefore begins with the agent as a new standalone Go component.
 
+**Completed Phase 5 stages:**
+
+- **Stage 1 — Agent skeleton: VERIFIED.** Unix socket server, strict single-request JSON framing, bounded input, ping, graceful shutdown, and Go tests/runtime verification completed.
+- **Stage 2A — Protocol freeze: VERIFIED.** Versioned envelope, strict schema/field bounds, stable error codes, action registry, and security invariants documented and tested.
+- **Stage 2B — Authorization boundary: VERIFIED by runtime checks.** Application-level role policy is separated from privileged Unix peer-credential authorization; forged JSON roles cannot grant root authority; wrong/missing trusted peer identity fails closed.
+- **Stage 2C — First privileged action: VERIFIED in unit tests.** `service.restart` uses a strict service allow-list, fixed `/usr/bin/systemctl` argv, no shell, bounded execution, and structured error/timeout mapping.
+- **Stage 2D — Systemd + audit + isolated VM verification: VERIFIED.** Root systemd service, Unix-only socket, `root:nexos-agent-clients` 0660 boundary, conservative hardening, JSONL audit trail, harmless service restart, disallowed-service rejection, and no TCP listener were verified in an isolated Ubuntu VM. A startup race in `ExecStartPost` was fixed by having the agent set socket group/permissions itself.
+- **Stage 2E — Spring Boot AgentClient: IN PROGRESS.** Unix-domain transport, bounded request/response handling, timeout, response validation, and fail-closed exception types are implemented; backend test verification is pending.
+
 **Phase 5 implementation sequence:**
 
 1. Freeze the protocol and security boundary before implementation.
@@ -256,6 +265,12 @@ Phase 3  File hardening + audit                    VERIFIED
 Phase 4  System/Storage/Network/Settings/Hardware VERIFIED
    ↓
 Phase 5  nexos-agent                               IN PROGRESS
+   ├─ Stage 1                                    VERIFIED
+   ├─ Stage 2A                                   VERIFIED
+   ├─ Stage 2B                                   VERIFIED
+   ├─ Stage 2C                                   VERIFIED
+   ├─ Stage 2D                                   VERIFIED
+   └─ Stage 2E                                   IN PROGRESS
    ↓
 Phase 6  Web Terminal                              PLANNED
    ↓
@@ -303,7 +318,7 @@ Do not mark a phase `VERIFIED` simply because files were created.
 
 ## 8. Current Resume Point
 
-**Resumed Phase 5 — privileged `nexos-agent`** is now the active development phase.
+**Resumed Phase 5 — privileged `nexos-agent`, Stage 2E — Spring Boot AgentClient** is now the active development stage.
 
 The next phase after successful Phase 5 verification is **Resumed Phase 6 — Web Terminal**.
 
