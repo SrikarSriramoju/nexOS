@@ -2,7 +2,7 @@
 
 ## Purpose
 
-This document freezes the transport and message contract between the unprivileged Spring Boot backend and the privileged `nexos-agent`.
+This document freezes the transport, message, and caller-authorization contract between the unprivileged Spring Boot backend and the privileged `nexos-agent`.
 
 The agent is a local privileged boundary. It is not a generic command executor and does not expose an HTTP or TCP API.
 
@@ -23,6 +23,7 @@ The agent is a local privileged boundary. It is not a generic command executor a
   "version": "v1",
   "requestId": "req-123",
   "userId": "admin",
+  "role": "Admin",
   "action": "ping",
   "payload": {}
 }
@@ -34,13 +35,42 @@ Fields:
 |---|---|---:|---|
 | `version` | string | yes | Must be exactly `v1` |
 | `requestId` | string | yes | 1–128 characters |
-| `userId` | string | no | 0–128 characters; supplied by the authenticated backend |
+| `userId` | string | yes for authenticated RPC | 1–128 characters; supplied by the authenticated backend |
+| `role` | string | no for non-privileged operations; required by privileged handlers | At most 64 characters; must match a defined NexOS role when an operation requires RBAC |
 | `action` | string | yes | 1–128 characters; must be an explicitly registered action |
 | `payload` | object | no | JSON object; request size bounded to 64 KiB |
 
 Unknown top-level fields are rejected. A request must contain exactly one JSON object; trailing JSON values are rejected.
 
 `payload` is treated as `{}` when omitted or `null` for operations that accept an empty payload. Individual operations must apply their own strict schema and range/allow-list validation before execution.
+
+## Caller identity and RBAC boundary
+
+The Spring Boot backend authenticates the user and propagates the authenticated `userId` and, where required, the user's role to the agent.
+
+The agent treats these fields as authorization inputs, not as permission to execute arbitrary operations. Socket filesystem permissions provide the transport boundary; the application role policy provides defense-in-depth at the RPC boundary.
+
+Defined application roles are:
+
+| Role | Intended application permissions |
+|---|---|
+| `Admin` | Full management access, including privileged system operations |
+| `Operator` | App/container and file management plus monitoring; no user management or system reboot by default |
+| `Viewer` | Read-only dashboard, monitoring and file browsing |
+
+These roles mirror the application RBAC model. fileciteturn512file0L2-L2
+
+Authorization rules:
+
+1. Every request must have a valid caller identity before an action handler can execute.
+2. `ping` is non-privileged and requires only a valid caller identity.
+3. Privileged actions must define an explicit allowed-role set before implementation.
+4. A missing, malformed, or disallowed role must fail closed with `UNAUTHORIZED` or `FORBIDDEN` as appropriate.
+5. The agent must never infer elevated privileges from `userId`, action names, request ordering, or frontend state.
+6. The backend remains responsible for user authentication and application-level authorization; the agent is an independent defense-in-depth boundary.
+7. Resource-level authorization must be defined by the individual handler where a request targets a specific resource.
+
+No privileged action is authorized merely because its name appears in the protocol registry.
 
 ## Response
 
@@ -88,8 +118,8 @@ Rules:
 | `INVALID_REQUEST` | Request envelope fails protocol validation. |
 | `INVALID_PAYLOAD` | Operation payload is not a valid object or fails operation-specific validation. |
 | `NOT_IMPLEMENTED` | Action is known to the protocol roadmap but is not implemented by the running agent. |
-| `UNAUTHORIZED` | Caller is not permitted to perform the requested action. Reserved for Stage 2B authorization. |
-| `FORBIDDEN` | Caller is authenticated but the action/resource is not allowed. Reserved for Stage 2B authorization. |
+| `UNAUTHORIZED` | Caller identity or required authorization context is missing or invalid. |
+| `FORBIDDEN` | Caller is authenticated but the action/resource is not allowed for that caller's role. |
 | `NOT_FOUND` | Requested agent resource/session does not exist. Reserved for future handlers. |
 | `CONFLICT` | Requested operation conflicts with current system state. Reserved for future handlers. |
 | `OPERATION_FAILED` | A validated operation could not be completed. Reserved for privileged handlers. |
@@ -130,11 +160,12 @@ The external architecture maps these operations to versioned routes such as `/v1
 4. Unknown request fields are rejected.
 5. Request size is bounded.
 6. Request, response, and operation-specific fields are bounded.
-7. Authorization is performed before privileged execution.
-8. Privileged operations must use direct syscalls/libraries where practical; unavoidable subprocesses must use fixed executable paths and argument arrays, never `sh -c`.
-9. Every privileged action must produce an audit event.
-10. The agent is reachable only through the local Unix socket.
-11. Protocol failures are fail-closed: invalid input never falls through to a privileged handler.
+7. Caller identity is validated before an action handler can execute.
+8. Privileged operations require an explicit authorization policy.
+9. Privileged operations must use direct syscalls/libraries where practical; unavoidable subprocesses must use fixed executable paths and argument arrays, never `sh -c`.
+10. Every privileged action must produce an audit event.
+11. The agent is reachable only through the local Unix socket.
+12. Protocol and authorization failures are fail-closed: invalid input never falls through to a privileged handler.
 
 ## Compatibility policy
 
