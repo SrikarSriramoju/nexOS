@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { LockKeyhole, Save, Settings as SettingsIcon, UserRound } from 'lucide-react'
 import { settingsApi } from '@/shared/api/settings'
@@ -9,6 +9,7 @@ export function SettingsPage() {
   const navigate = useNavigate()
   const clearAuth = useAuthStore((state) => state.clearAuth)
   const profile = useQuery({ queryKey: ['settings', 'user'], queryFn: settingsApi.user })
+  
   const [username, setUsername] = useState('')
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
@@ -16,10 +17,14 @@ export function SettingsPage() {
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
+  const [initialized, setInitialized] = useState(false)
 
-  useEffect(() => {
-    if (profile.data) setUsername(profile.data.username)
-  }, [profile.data])
+  // Fix: Set state directly during render instead of using useEffect.
+  // React intercepts this and updates the state before the browser paints.
+  if (profile.data && !initialized) {
+    setUsername(profile.data.username)
+    setInitialized(true)
+  }
 
   const save = async () => {
     setMessage('')
