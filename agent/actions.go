@@ -1,8 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
-	"fmt"
+	"encoding/json"
 	"os/exec"
 )
 
@@ -32,13 +33,54 @@ func handlePing(ctx context.Context, request Request) (map[string]any, error) {
 	return map[string]any{"pong": true}, nil
 }
 
+type serviceRestartPayload struct {
+	Service string `json:"service"`
+}
+
+var allowedServices = map[string]struct{}{
+	"nexos-agent-test.service": {},
+}
+
+func decodeServiceRestartPayload(raw json.RawMessage) (string, error) {
+	if len(bytes.TrimSpace(raw)) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return "", &actionError{code: errInvalidPayload, message: "payload must be a JSON object"}
+	}
+
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	var payload serviceRestartPayload
+	if err := decoder.Decode(&payload); err != nil {
+		return "", &actionError{code: errInvalidPayload, message: "payload must contain only the service field"}
+	}
+	var extra any
+	if err := decoder.Decode(&extra); err == nil {
+		return "", &actionError{code: errInvalidPayload, message: "payload must contain exactly one JSON object"}
+	}
+	if payload.Service == "" {
+		return "", &actionError{code: errInvalidPayload, message: "service is required"}
+	}
+	if _, ok := allowedServices[payload.Service]; !ok {
+		return "", &actionError{code: errForbidden, message: "service is not allowed"}
+	}
+	return payload.Service, nil
+}
+
+type commandRunner interface {
+	Run(ctx context.Context, name string, args ...string) error
+}
+
+type execCommandRunner struct{}
+
+func (execCommandRunner) Run(ctx context.Context, name string, args ...string) error {
+	return exec.CommandContext(ctx, name, args...).Run()
+}
+
 func handleServiceRestart(runner commandRunner) ActionHandler {
 	return func(ctx context.Context, request Request) (map[string]any, error) {
 		service, err := decodeServiceRestartPayload(request.Payload)
 		if err != nil {
 			return nil, err
 		}
-
 		command, args := buildServiceRestartCommand(service)
 		if err := runner.Run(ctx, command, args...); err != nil {
 			if ctx.Err() != nil {
@@ -46,11 +88,7 @@ func handleServiceRestart(runner commandRunner) ActionHandler {
 			}
 			return nil, &actionError{code: errOperationFailed, message: "service restart failed"}
 		}
-
-		return map[string]any{
-			"service":  service,
-			"restarted": true,
-		}, nil
+		return map[string]any{"service": service, "restarted": true}, nil
 	}
 }
 
@@ -66,7 +104,3 @@ func buildServiceRestartCommand(service string) (string, []string) {
 }
 
 const systemctlPath = "/usr/bin/systemctl"
-
-func formatServiceRestartError(service string, err error) error {
-	return fmt.Errorf("service %q restart failed: %w", service, err)
-}
