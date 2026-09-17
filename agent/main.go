@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -117,67 +118,44 @@ func handleConnection(conn net.Conn) {
 
 	var request Request
 	if err := decoder.Decode(&request); err != nil {
-		writeResponse(conn, Response{
-			Version: protocolVersion,
-			OK:      false,
-			Error: &ErrorResponse{
-				Code:    errInvalidJSON,
-				Message: "request must contain one valid JSON object",
-			},
-		})
+		writeResponse(conn, Response{Version: protocolVersion, OK: false, Error: &ErrorResponse{Code: errInvalidJSON, Message: "request must contain one valid JSON object"}})
 		return
 	}
 
 	var extra any
 	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
-		writeResponse(conn, Response{
-			Version:   protocolVersion,
-			RequestID: request.RequestID,
-			OK:        false,
-			Error: &ErrorResponse{
-				Code:    errInvalidRequest,
-				Message: "request must contain exactly one JSON object",
-			},
-		})
+		writeResponse(conn, Response{Version: protocolVersion, RequestID: request.RequestID, OK: false, Error: &ErrorResponse{Code: errInvalidRequest, Message: "request must contain exactly one JSON object"}})
 		return
 	}
 
 	if err := validateRequest(request); err != nil {
-		writeResponse(conn, Response{
-			Version:   protocolVersion,
-			RequestID: request.RequestID,
-			OK:        false,
-			Error: &ErrorResponse{
-				Code:    errInvalidRequest,
-				Message: err.Error(),
-			},
-		})
+		writeResponse(conn, Response{Version: protocolVersion, RequestID: request.RequestID, OK: false, Error: &ErrorResponse{Code: errInvalidRequest, Message: err.Error()}})
 		return
 	}
 
-	if err := authorizeAction(request); err != nil {
-		writeResponse(conn, Response{
-			Version:   protocolVersion,
-			RequestID: request.RequestID,
-			OK:        false,
-			Error: &ErrorResponse{
-				Code:    errUnauthorized,
-				Message: err.Error(),
-			},
-		})
+	peer := PeerCredentials{}
+	if request.Action == actionServiceRestart {
+		var err error
+		peer, err = getPeerCredentials(conn)
+		if err != nil {
+			writeResponse(conn, Response{Version: protocolVersion, RequestID: request.RequestID, OK: false, Error: &ErrorResponse{Code: errForbidden, Message: "operating-system caller identity is unavailable"}})
+			return
+		}
+	}
+
+	allowedPeerUID, hasAllowedPeerUID := configuredAllowedPeerUID()
+	if err := authorizeAction(request, peer, allowedPeerUID, hasAllowedPeerUID); err != nil {
+		code := errUnauthorized
+		var authErr *authorizationError
+		if errors.As(err, &authErr) {
+			code = authErr.Code()
+		}
+		writeResponse(conn, Response{Version: protocolVersion, RequestID: request.RequestID, OK: false, Error: &ErrorResponse{Code: code, Message: err.Error()}})
 		return
 	}
 
 	if request.Action != actionPing {
-		writeResponse(conn, Response{
-			Version:   protocolVersion,
-			RequestID: request.RequestID,
-			OK:        false,
-			Error: &ErrorResponse{
-				Code:    errNotImplemented,
-				Message: "action is not implemented in Stage 1",
-			},
-		})
+		writeResponse(conn, Response{Version: protocolVersion, RequestID: request.RequestID, OK: false, Error: &ErrorResponse{Code: errNotImplemented, Message: "action is not implemented in Stage 2B"}})
 		return
 	}
 
@@ -186,67 +164,44 @@ func handleConnection(conn net.Conn) {
 	}
 	var payload map[string]any
 	if err := json.Unmarshal(request.Payload, &payload); err != nil || payload == nil {
-		writeResponse(conn, Response{
-			Version:   protocolVersion,
-			RequestID: request.RequestID,
-			OK:        false,
-			Error: &ErrorResponse{
-				Code:    errInvalidPayload,
-				Message: "payload must be a JSON object",
-			},
-		})
+		writeResponse(conn, Response{Version: protocolVersion, RequestID: request.RequestID, OK: false, Error: &ErrorResponse{Code: errInvalidPayload, Message: "payload must be a JSON object"}})
 		return
 	}
 
-	writeResponse(conn, Response{
-		Version:   protocolVersion,
-		RequestID: request.RequestID,
-		OK:        true,
-		Data: map[string]any{
-			"pong": true,
-		},
-	})
+	writeResponse(conn, Response{Version: protocolVersion, RequestID: request.RequestID, OK: true, Data: map[string]any{"pong": true}})
+}
+
+func configuredAllowedPeerUID() (uint32, bool) {
+	value := strings.TrimSpace(os.Getenv("NEXOS_AGENT_ALLOWED_PEER_UID"))
+	if value == "" {
+		return 0, false
+	}
+	uid, err := strconv.ParseUint(value, 10, 32)
+	if err != nil {
+		log.Printf("invalid NEXOS_AGENT_ALLOWED_PEER_UID: %v", err)
+		return 0, false
+	}
+	return uint32(uid), true
 }
 
 func validateRequest(request Request) error {
-	if request.Version != protocolVersion {
-		return fmt.Errorf("unsupported protocol version")
-	}
-	if request.RequestID == "" || len(request.RequestID) > 128 {
-		return fmt.Errorf("requestId is required and must be at most 128 characters")
-	}
-	if strings.TrimSpace(request.Action) == "" || len(request.Action) > 128 {
-		return fmt.Errorf("action is required and must be at most 128 characters")
-	}
-	if request.UserID != "" && len(request.UserID) > 128 {
-		return fmt.Errorf("userId must be at most 128 characters")
-	}
-	if request.Role != "" && len(request.Role) > 64 {
-		return fmt.Errorf("role must be at most 64 characters")
-	}
-	if request.Payload != nil && len(request.Payload) > maxRequestSize {
-		return fmt.Errorf("payload exceeds request size limit")
-	}
+	if request.Version != protocolVersion { return fmt.Errorf("unsupported protocol version") }
+	if request.RequestID == "" || len(request.RequestID) > 128 { return fmt.Errorf("requestId is required and must be at most 128 characters") }
+	if strings.TrimSpace(request.Action) == "" || len(request.Action) > 128 { return fmt.Errorf("action is required and must be at most 128 characters") }
+	if request.UserID != "" && len(request.UserID) > 128 { return fmt.Errorf("userId must be at most 128 characters") }
+	if request.Role != "" && len(request.Role) > 64 { return fmt.Errorf("role must be at most 64 characters") }
+	if request.Payload != nil && len(request.Payload) > maxRequestSize { return fmt.Errorf("payload exceeds request size limit") }
 	return nil
 }
 
 func validateSocketPath(path string) error {
-	if strings.TrimSpace(path) == "" {
-		return fmt.Errorf("socket path is required")
-	}
-	if strings.Contains(path, "://") {
-		return fmt.Errorf("network socket URLs are forbidden")
-	}
-	if !filepath.IsAbs(path) {
-		return fmt.Errorf("socket path must be absolute")
-	}
+	if strings.TrimSpace(path) == "" { return fmt.Errorf("socket path is required") }
+	if strings.Contains(path, "://") { return fmt.Errorf("network socket URLs are forbidden") }
+	if !filepath.IsAbs(path) { return fmt.Errorf("socket path must be absolute") }
 	return nil
 }
 
 func writeResponse(conn net.Conn, response Response) {
 	_ = conn.SetWriteDeadline(time.Now().Add(readTimeout))
-	encoder := json.NewEncoder(conn)
-	if err := encoder.Encode(response); err != nil {
-		log.Printf("response write error: %v", err)
-	}
+	if err := json.NewEncoder(conn).Encode(response); err != nil { log.Printf("response write error: %v", err) }
 }
