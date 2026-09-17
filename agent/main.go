@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -161,7 +162,8 @@ func handleConnection(conn net.Conn, registry *ActionRegistry) {
 		return
 	}
 
-	ctx := contextForAction(request.Action)
+	ctx, cancel := contextForAction(request.Action)
+	defer cancel()
 	data, err := handler(ctx, request)
 	if err != nil {
 		code := errInternalError
@@ -176,12 +178,11 @@ func handleConnection(conn net.Conn, registry *ActionRegistry) {
 	writeResponse(conn, Response{Version: protocolVersion, RequestID: request.RequestID, OK: true, Data: data})
 }
 
-func contextForAction(action string) context.Context {
+func contextForAction(action string) (context.Context, context.CancelFunc) {
 	if action == actionServiceRestart {
-		ctx, _ := context.WithTimeout(context.Background(), 10*time.Second)
-		return ctx
+		return context.WithTimeout(context.Background(), 10*time.Second)
 	}
-	return context.Background()
+	return context.WithCancel(context.Background())
 }
 
 func configuredAllowedPeerUID() (uint32, bool) {
