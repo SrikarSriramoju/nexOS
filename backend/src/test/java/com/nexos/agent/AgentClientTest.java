@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.StandardProtocolFamily;
@@ -64,10 +65,11 @@ class AgentClientTest {
             ExecutorService executor = Executors.newSingleThreadExecutor();
             try {
                 Future<?> future = executor.submit(() -> serveError(server));
-                AgentClient client = new AgentClient(mapper, socket.toString(), 1000);
                 AgentException error = assertThrows(AgentException.class,
-                        () -> client.restartService("u1", "Operator", "nexos-agent-test.service"));
-                assertTrue(error.getMessage().contains("FORBIDDEN"));
+                        () -> new AgentClient(mapper, socket.toString(), 1000)
+                                .restartService("u1", "Operator", "nexos-agent-test.service"));
+                assertTrue(error.getMessage().contains("FORBIDDEN"),
+                        "Unexpected error: " + error.getMessage());
                 future.get(2, TimeUnit.SECONDS);
             } finally {
                 executor.shutdownNow();
@@ -133,7 +135,7 @@ class AgentClientTest {
         try (var client = server.accept();
              InputStream input = Channels.newInputStream(client);
              OutputStream output = Channels.newOutputStream(client)) {
-            readRequest(input);
+            String request = readRequest(input);
             writeResponse(output, response);
         } catch (Exception e) {
             throw new RuntimeException(e);
@@ -154,7 +156,23 @@ class AgentClientTest {
     }
 
     private static String readRequest(InputStream input) throws Exception {
-        return new String(input.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buffer = new byte[4096];
+        int total = 0;
+        while (true) {
+            int read = input.read(buffer);
+            if (read < 0) {
+                return out.toString(java.nio.charset.StandardCharsets.UTF_8);
+            }
+            if (read == 0) {
+                continue;
+            }
+            total += read;
+            if (total > 64 * 1024) {
+                throw new IllegalStateException("test request exceeds limit");
+            }
+            out.write(buffer, 0, read);
+        }
     }
 
     private static void writeResponse(OutputStream output, String response) throws Exception {
