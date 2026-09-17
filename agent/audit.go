@@ -65,6 +65,10 @@ func (a *AuditLogger) Record(event AuditEvent) error {
 	}
 	defer file.Close()
 
+	if err := file.Chmod(0600); err != nil {
+		return fmt.Errorf("set audit log permissions: %w", err)
+	}
+
 	encoded, err := json.Marshal(event)
 	if err != nil {
 		return fmt.Errorf("encode audit event: %w", err)
