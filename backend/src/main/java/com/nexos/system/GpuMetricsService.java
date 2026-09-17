@@ -17,11 +17,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
-/**
- * Read-only GPU, thermal and power telemetry from Linux sysfs and NVIDIA's
- * fixed nvidia-smi query interface. Missing sensors are represented as null
- * values instead of guessed values.
- */
+/** Read-only GPU, thermal and power telemetry from Linux sysfs and nvidia-smi. */
 @Service
 public class GpuMetricsService {
     private static final Path DRM_ROOT = Path.of("/sys/class/drm");
@@ -71,12 +67,14 @@ public class GpuMetricsService {
                 .or(() -> read(device.resolve("uevent")).flatMap(this::parseProductName))
                 .orElseGet(() -> vendorName(vendor) + " GPU");
         String type = isLikelyIntegrated(device, vendor) ? "Integrated" : "Dedicated";
+        String status = read(card.resolve("status")).orElse("unknown");
         SensorValues sensors = readHwmon(device);
         Long vramUsed = readFirstLong(device, "mem_info_vram_used", "mem_info_vis_vram_used");
         Long vramTotal = readFirstLong(device, "mem_info_vram_total", "mem_info_vis_vram_total");
 
         return java.util.Optional.of(new GpuMetrics(card.getFileName().toString(), name, vendorName(vendor), type,
-                null, vramUsed, vramTotal, sensors.temperatureC, sensors.powerWatts, driver, null));
+                "connected".equalsIgnoreCase(status) ? "Online" : "Offline", null, vramUsed, vramTotal,
+                sensors.temperatureC, sensors.powerWatts, driver, null));
     }
 
     private void mergeNvidiaMetrics(List<GpuMetrics> result) {
@@ -103,8 +101,8 @@ public class GpuMetricsService {
                     String[] fields = line.split(",\\s*", -1);
                     if (fields.length < 8) continue;
                     result.add(new GpuMetrics("nvidia-" + fields[0].trim(), fields[1].trim(), "NVIDIA", "Dedicated",
-                            parseDouble(fields[2]), parseMegabytes(fields[3]), parseMegabytes(fields[4]), parseDouble(fields[5]),
-                            parseDouble(fields[6]), "nvidia", parseDouble(fields[7])));
+                            "Online", parseDouble(fields[2]), parseMegabytes(fields[3]), parseMegabytes(fields[4]),
+                            parseDouble(fields[5]), parseDouble(fields[6]), "nvidia", parseDouble(fields[7])));
                 }
             }
         } catch (IOException e) {
@@ -198,7 +196,7 @@ public class GpuMetricsService {
 
     private record SensorValues(Double temperatureC, Double powerWatts) {}
 
-    public record GpuMetrics(String id, String name, String vendor, String type, Double utilizationPercent,
+    public record GpuMetrics(String id, String name, String vendor, String type, String status, Double utilizationPercent,
                              Long vramUsedBytes, Long vramTotalBytes, Double temperatureC, Double powerWatts,
                              String driver, Double powerLimitWatts) {}
 
