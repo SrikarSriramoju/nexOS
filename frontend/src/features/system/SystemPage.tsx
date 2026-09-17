@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { Activity, Cpu, HardDrive, MemoryStick, Server, Thermometer, Zap } from 'lucide-react'
-import { systemApi } from '@/shared/api/system'
+import { systemApi, type GpuMetrics, type HardwareMetrics } from '@/shared/api/system'
 
 function formatBytes(bytes: number | null | undefined) {
   if (bytes == null || bytes < 0) return 'Unavailable'
@@ -33,7 +33,7 @@ function MetricCard({ icon: Icon, label, value, detail }: { icon: typeof Cpu; la
 export function SystemPage() {
   const info = useQuery({ queryKey: ['system', 'info'], queryFn: systemApi.info })
   const stats = useQuery({ queryKey: ['system', 'stats'], queryFn: systemApi.stats, refetchInterval: 2000 })
-  const hardware = useQuery({ queryKey: ['system', 'hardware'], queryFn: systemApi.hardware, refetchInterval: 2000 })
+  const hardware = useQuery<HardwareMetrics>({ queryKey: ['system', 'hardware'], queryFn: systemApi.hardware, refetchInterval: 2000 })
 
   const data = stats.data
   const memoryPercent = data?.memoryTotalBytes ? (data.memoryUsedBytes / data.memoryTotalBytes) * 100 : 0
@@ -69,14 +69,14 @@ export function SystemPage() {
   )
 }
 
-function HardwareSection({ hardware, isLoading, isError }: { hardware: ReturnType<typeof useQuery<Awaited<ReturnType<typeof systemApi.hardware>>>>['data']; isLoading: boolean; isError: boolean }) {
+function HardwareSection({ hardware, isLoading, isError }: { hardware: HardwareMetrics | undefined; isLoading: boolean; isError: boolean }) {
   if (isLoading) return <section className="bg-nexos-surface border border-nexos-border rounded-xl p-6 text-sm text-nexos-text-secondary">Loading hardware telemetry…</section>
   if (isError || !hardware) return <section className="bg-nexos-surface border border-nexos-danger/40 rounded-xl p-6 text-sm text-nexos-danger">Hardware telemetry is unavailable on this host.</section>
 
   return (
     <>
       <section className="space-y-4">
-        <div className="flex items-center justify-between"><div><h2 className="text-lg font-semibold text-nexos-text-primary">GPU Telemetry</h2><p className="text-xs text-nexos-text-secondary mt-1">Integrated and dedicated GPU metrics when exposed by Linux drivers.</p></div></div>
+        <div><h2 className="text-lg font-semibold text-nexos-text-primary">GPU Telemetry</h2><p className="text-xs text-nexos-text-secondary mt-1">Integrated and dedicated GPU metrics when exposed by Linux drivers.</p></div>
         {hardware.gpus.length === 0 ? <div className="bg-nexos-surface border border-nexos-border rounded-xl p-6 text-sm text-nexos-text-secondary">No GPU telemetry source was detected.</div> : <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">{hardware.gpus.map((gpu) => <GpuCard key={gpu.id} gpu={gpu} />)}</div>}
       </section>
 
@@ -88,7 +88,7 @@ function HardwareSection({ hardware, isLoading, isError }: { hardware: ReturnTyp
   )
 }
 
-function GpuCard({ gpu }: { gpu: Awaited<ReturnType<typeof systemApi.hardware>>['gpus'][number] }) {
+function GpuCard({ gpu }: { gpu: GpuMetrics }) {
   const vramPercent = gpu.vramTotalBytes ? (gpu.vramUsedBytes ?? 0) / gpu.vramTotalBytes * 100 : null
   return (
     <div className="bg-nexos-surface border border-nexos-border rounded-xl p-5 space-y-5">
