@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -156,7 +158,7 @@ func TestMountUsesRunnerWithoutShell(t *testing.T) {
 	cancel()
 	_, err := handler(ctx, Request{Payload: json.RawMessage(`{"device":"/dev/disk/by-id/usb-Test-1","mountName":"usb-test","filesystem":"ext4"}`)})
 	if err == nil || runner.name != mountCommandPath { t.Fatalf("runner command=%q err=%v", runner.name, err) }
-	if !reflect.DeepEqual(runner.args, []string{"-r","-t","ext4","/dev/disk/by-id/usb-Test-1","/DATA/nexos-mounts/usb-test"}) { t.Fatalf("runner args=%#v", runner.args) }
+	if !reflect.DeepEqual(runner.args, []string{"-r","-t","ext4","/dev/sdb1","/DATA/nexos-mounts/usb-test"}) { t.Fatalf("runner args=%#v", runner.args) }
 }
 
 func TestMountMapsTimeout(t *testing.T) {
@@ -169,4 +171,65 @@ func TestMountMapsTimeout(t *testing.T) {
 	if err == nil { t.Fatal("expected timeout") }
 	var actionErr *actionError
 	if !errors.As(err, &actionErr) || actionErr.code != errTimeout { t.Fatalf("error = %v, want %s", err, errTimeout) }
+}
+
+func TestIsUSBBlockDevice(t *testing.T) {
+	tempDir := t.TempDir()
+	originalSysfs := sysfsClassBlockPath
+	sysfsClassBlockPath = tempDir
+	defer func() { sysfsClassBlockPath = originalSysfs }()
+
+	// 1. Fake a whole USB disk structure
+	// /sys/class/block/sda -> ../../devices/pci.../usb.../block/sda
+	usbParentDir := filepath.Join(tempDir, "../devices/pci0000:00/0000:00:14.0/usb3/3-4/3-4:1.0/host0/target0:0:0/0:0:0:0/block/sda")
+	// Make the canonical path and its device symlink
+	if err := os.MkdirAll(usbParentDir, 0755); err != nil { t.Fatal(err) }
+	
+	fakeUSBBusDir := filepath.Join(tempDir, "../devices/pci0000:00/0000:00:14.0/usb3/3-4/3-4:1.0")
+	if err := os.MkdirAll(fakeUSBBusDir, 0755); err != nil { t.Fatal(err) }
+	
+	if err := os.Symlink(fakeUSBBusDir, filepath.Join(usbParentDir, "device")); err != nil { t.Fatal(err) }
+	if err := os.Symlink(usbParentDir, filepath.Join(tempDir, "sda")); err != nil { t.Fatal(err) }
+
+	if !isUSBBlockDevice("/dev/sda") {
+		t.Errorf("expected true for whole USB disk")
+	}
+
+	// 2. Fake a USB partition structure
+	usbPartDir := filepath.Join(usbParentDir, "sda1")
+	if err := os.MkdirAll(usbPartDir, 0755); err != nil { t.Fatal(err) }
+	if err := os.Symlink(usbPartDir, filepath.Join(tempDir, "sda1")); err != nil { t.Fatal(err) }
+
+	if !isUSBBlockDevice("/dev/sda1") {
+		t.Errorf("expected true for USB partition")
+	}
+
+	// 3. Fake a non-USB (e.g. SATA) structure
+	sataParentDir := filepath.Join(tempDir, "../devices/pci0000:00/0000:00:1f.2/ata1/host1/target1:0:0/1:0:0:0/block/sdb")
+	if err := os.MkdirAll(sataParentDir, 0755); err != nil { t.Fatal(err) }
+	
+	fakeSataBusDir := filepath.Join(tempDir, "../devices/pci0000:00/0000:00:1f.2/ata1/host1/target1:0:0/1:0:0:0")
+	if err := os.MkdirAll(fakeSataBusDir, 0755); err != nil { t.Fatal(err) }
+	if err := os.Symlink(fakeSataBusDir, filepath.Join(sataParentDir, "device")); err != nil { t.Fatal(err) }
+	if err := os.Symlink(sataParentDir, filepath.Join(tempDir, "sdb")); err != nil { t.Fatal(err) }
+	
+	sataPartDir := filepath.Join(sataParentDir, "sdb1")
+	if err := os.MkdirAll(sataPartDir, 0755); err != nil { t.Fatal(err) }
+	if err := os.Symlink(sataPartDir, filepath.Join(tempDir, "sdb1")); err != nil { t.Fatal(err) }
+
+	if isUSBBlockDevice("/dev/sdb") {
+		t.Errorf("expected false for SATA disk")
+	}
+	if isUSBBlockDevice("/dev/sdb1") {
+		t.Errorf("expected false for SATA partition")
+	}
+
+	// 4. Fake an invalid device (no device symlink at all)
+	loopDir := filepath.Join(tempDir, "../devices/virtual/block/loop0")
+	if err := os.MkdirAll(loopDir, 0755); err != nil { t.Fatal(err) }
+	if err := os.Symlink(loopDir, filepath.Join(tempDir, "loop0")); err != nil { t.Fatal(err) }
+
+	if isUSBBlockDevice("/dev/loop0") {
+		t.Errorf("expected false for loop device")
+	}
 }

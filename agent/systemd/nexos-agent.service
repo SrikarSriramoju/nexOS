@@ -20,6 +20,7 @@ StateDirectory=nexos-agent
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
+ReadWritePaths=/DATA/nexos-mounts
 ProtectHome=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes

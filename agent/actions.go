@@ -198,10 +198,20 @@ func validateUSBBlockDevice(device string) (string, error) {
     return resolved, nil
 }
 
+var sysfsClassBlockPath = "/sys/class/block"
+
 func isUSBBlockDevice(resolved string) bool {
     base := filepath.Base(resolved)
     if base == "" { return false }
-    devicePath := filepath.Join("/sys/class/block", base, "device")
+    sysfsPath := filepath.Join(sysfsClassBlockPath, base)
+    canonical, err := filepath.EvalSymlinks(sysfsPath)
+    if err != nil { return false }
+
+    devicePath := filepath.Join(canonical, "device")
+    if _, err := os.Stat(devicePath); err != nil {
+        devicePath = filepath.Join(filepath.Dir(canonical), "device")
+    }
+
     resolvedSysfs, err := filepath.EvalSymlinks(devicePath)
     if err != nil { return false }
     return strings.Contains(filepath.ToSlash(resolvedSysfs), "/usb")
@@ -221,7 +231,7 @@ func handleMount(runner commandRunner, prepare mountTargetPreparer, validateDevi
         if err := prepare(target); err != nil {
             return nil, &actionError{code: errConflict, message: err.Error()}
         }
-        command, args := buildMountCommand(payload.Device, target, payload.Filesystem)
+        command, args := buildMountCommand(resolved, target, payload.Filesystem)
         if err := runner.Run(ctx, command, args...); err != nil {
             _ = os.Remove(target)
             if ctx.Err() != nil { return nil, &actionError{code: errTimeout, message: "mount timed out"} }
