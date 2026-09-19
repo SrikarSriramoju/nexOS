@@ -35,13 +35,13 @@ class AgentOperationsServiceTest {
         authenticate(user);
 
         JsonNode expected = mapper.createObjectNode().put("restarted", true);
-        when(agentClient.restartService("alice", "OPERATOR", "nexos-agent-test.service"))
+        when(agentClient.restartService("alice", "Operator", "nexos-agent-test.service"))
                 .thenReturn(expected);
 
         AgentOperationsService service = new AgentOperationsService(agentClient);
         assertSame(expected, service.restartService("nexos-agent-test.service"));
 
-        verify(agentClient).restartService(eq("alice"), eq("OPERATOR"), eq("nexos-agent-test.service"));
+        verify(agentClient).restartService(eq("alice"), eq("Operator"), eq("nexos-agent-test.service"));
     }
 
     @Test
@@ -50,13 +50,13 @@ class AgentOperationsServiceTest {
         user.setRole("OPERATOR");
         authenticate(user);
 
-        when(agentClient.restartService("alice", "OPERATOR", "nexos-agent-test.service"))
+        when(agentClient.restartService("alice", "Operator", "nexos-agent-test.service"))
                 .thenReturn(mapper.createObjectNode().put("restarted", true));
 
         AgentOperationsService service = new AgentOperationsService(agentClient);
         service.restartService("nexos-agent-test.service");
 
-        verify(agentClient).restartService("alice", "OPERATOR", "nexos-agent-test.service");
+        verify(agentClient).restartService("alice", "Operator", "nexos-agent-test.service");
     }
 
     @Test
