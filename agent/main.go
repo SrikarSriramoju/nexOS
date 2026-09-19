@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -10,7 +11,9 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"os/user"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -21,12 +24,14 @@ const (
 	protocolVersion = "v1"
 	maxRequestSize = 64 * 1024
 	readTimeout    = 5 * time.Second
+	defaultSocketGroup = "nexos-agent-clients"
 )
 
 type Request struct {
 	Version   string          `json:"version"`
 	RequestID string          `json:"requestId"`
 	UserID    string          `json:"userId,omitempty"`
+	Role      string          `json:"role,omitempty"`
 	Action    string          `json:"action"`
 	Payload   json.RawMessage `json:"payload,omitempty"`
 }
@@ -46,10 +51,15 @@ type ErrorResponse struct {
 
 func main() {
 	socketPath := flag.String("socket", "/run/nexos-agent.sock", "Unix domain socket path")
+	socketGroup := flag.String("socket-group", defaultSocketGroup, "Unix socket group")
 	flag.Parse()
 
 	if err := validateSocketPath(*socketPath); err != nil {
 		log.Fatalf("invalid socket path: %v", err)
+	}
+	groupID, err := lookupGroupID(*socketGroup)
+	if err != nil {
+		log.Fatalf("invalid socket group: %v", err)
 	}
 
 	if err := os.Remove(*socketPath); err != nil && !os.IsNotExist(err) {
@@ -68,6 +78,9 @@ func main() {
 	if err := os.Chmod(*socketPath, 0660); err != nil {
 		log.Fatalf("set socket permissions: %v", err)
 	}
+	if err := os.Chown(*socketPath, 0, groupID); err != nil {
+		log.Fatalf("set socket ownership: %v", err)
+	}
 
 	log.Printf("nexos-agent started version=%s socket=%s", protocolVersion, *socketPath)
 
@@ -77,6 +90,8 @@ func main() {
 
 	shutdown := make(chan struct{})
 	var wg sync.WaitGroup
+	registry := NewActionRegistry()
+	audit := NewAuditLogger(configuredAuditPath())
 
 	go func() {
 		<-stop
@@ -102,12 +117,28 @@ func main() {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			handleConnection(conn)
+			handleConnection(conn, registry, audit)
 		}()
 	}
 }
 
-func handleConnection(conn net.Conn) {
+func lookupGroupID(groupName string) (int, error) {
+	groupName = strings.TrimSpace(groupName)
+	if groupName == "" {
+		return 0, fmt.Errorf("socket group is required")
+	}
+	group, err := user.LookupGroup(groupName)
+	if err != nil {
+		return 0, fmt.Errorf("lookup group %q: %w", groupName, err)
+	}
+	gid, err := strconv.Atoi(group.Gid)
+	if err != nil || gid < 0 {
+		return 0, fmt.Errorf("invalid gid %q for group %q", group.Gid, groupName)
+	}
+	return gid, nil
+}
+
+func handleConnection(conn net.Conn, registry *ActionRegistry, audit *AuditLogger) {
 	defer conn.Close()
 	_ = conn.SetReadDeadline(time.Now().Add(readTimeout))
 
@@ -116,82 +147,102 @@ func handleConnection(conn net.Conn) {
 
 	var request Request
 	if err := decoder.Decode(&request); err != nil {
-		writeResponse(conn, Response{
-			Version: protocolVersion,
-			OK:      false,
-			Error: &ErrorResponse{
-				Code:    "INVALID_JSON",
-				Message: "request must contain one valid JSON object",
-			},
-		})
+		writeResponse(conn, Response{Version: protocolVersion, OK: false, Error: &ErrorResponse{Code: errInvalidJSON, Message: "request must contain one valid JSON object"}})
 		return
 	}
 
 	var extra any
 	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
-		writeResponse(conn, Response{
-			Version:   protocolVersion,
-			RequestID: request.RequestID,
-			OK:        false,
-			Error: &ErrorResponse{
-				Code:    "INVALID_REQUEST",
-				Message: "request must contain exactly one JSON object",
-			},
-		})
+		writeResponse(conn, Response{Version: protocolVersion, RequestID: request.RequestID, OK: false, Error: &ErrorResponse{Code: errInvalidRequest, Message: "request must contain exactly one JSON object"}})
 		return
 	}
 
 	if err := validateRequest(request); err != nil {
-		writeResponse(conn, Response{
-			Version:   protocolVersion,
-			RequestID: request.RequestID,
-			OK:        false,
-			Error: &ErrorResponse{
-				Code:    "INVALID_REQUEST",
-				Message: err.Error(),
-			},
-		})
+		writeResponse(conn, Response{Version: protocolVersion, RequestID: request.RequestID, OK: false, Error: &ErrorResponse{Code: errInvalidRequest, Message: err.Error()}})
 		return
 	}
 
-	if request.Action != "ping" {
-		writeResponse(conn, Response{
-			Version:   protocolVersion,
-			RequestID: request.RequestID,
-			OK:        false,
-			Error: &ErrorResponse{
-				Code:    "NOT_IMPLEMENTED",
-				Message: "action is not implemented in Stage 1",
-			},
-		})
+	peer := PeerCredentials{}
+	if request.Action == actionServiceRestart {
+		var err error
+		peer, err = getPeerCredentials(conn)
+		if err != nil {
+			writeResponse(conn, Response{Version: protocolVersion, RequestID: request.RequestID, OK: false, Error: &ErrorResponse{Code: errForbidden, Message: "operating-system caller identity is unavailable"}})
+			return
+		}
+	}
+
+	allowedPeerUID, hasAllowedPeerUID := configuredAllowedPeerUID()
+	if err := authorizeActionWithPeer(request, peer, allowedPeerUID, hasAllowedPeerUID); err != nil {
+		code := errUnauthorized
+		var authErr *authorizationError
+		if errors.As(err, &authErr) {
+			code = authErr.Code()
+		}
+		writeResponse(conn, Response{Version: protocolVersion, RequestID: request.RequestID, OK: false, Error: &ErrorResponse{Code: code, Message: err.Error()}})
 		return
 	}
 
-	if request.Payload == nil || string(request.Payload) == "null" {
-		request.Payload = json.RawMessage(`{}`)
-	}
-	var payload map[string]any
-	if err := json.Unmarshal(request.Payload, &payload); err != nil || payload == nil {
-		writeResponse(conn, Response{
-			Version:   protocolVersion,
-			RequestID: request.RequestID,
-			OK:        false,
-			Error: &ErrorResponse{
-				Code:    "INVALID_PAYLOAD",
-				Message: "payload must be a JSON object",
-			},
-		})
+	handler, ok := registry.Handler(request.Action)
+	if !ok {
+		writeResponse(conn, Response{Version: protocolVersion, RequestID: request.RequestID, OK: false, Error: &ErrorResponse{Code: errNotImplemented, Message: "action is not implemented"}})
 		return
 	}
 
-	writeResponse(conn, Response{
-		Version:   protocolVersion,
-		RequestID: request.RequestID,
-		OK:        true,
-		Data: map[string]any{
-			"pong": true,
-		},
-	})
+	ctx, cancel := contextForAction(request.Action)
+	defer cancel()
+
+	privileged := request.Action == actionServiceRestart
+	if privileged {
+		if err := audit.Record(AuditEvent{RequestID: request.RequestID, Action: request.Action, UserID: request.UserID, Role: request.Role, PeerPID: peer.PID, PeerUID: peer.UID, PeerGID: peer.GID, Phase: "before", Outcome: "accepted"}); err != nil {
+			writeResponse(conn, Response{Version: protocolVersion, RequestID: request.RequestID, OK: false, Error: &ErrorResponse{Code: errInternalError, Message: "privileged action audit is unavailable"}})
+			return
+		}
+	}
+
+	data, err := handler(ctx, request)
+	if err != nil {
+		code := errInternalError
+		var actionErr *actionError
+		if errors.As(err, &actionErr) {
+			code = actionErr.code
+		}
+		if privileged {
+			if auditErr := audit.Record(AuditEvent{RequestID: request.RequestID, Action: request.Action, UserID: request.UserID, Role: request.Role, PeerPID: peer.PID, PeerUID: peer.UID, PeerGID: peer.GID, Phase: "after", Outcome: "failed", ErrorCode: code}); auditErr != nil {
+				log.Printf("audit write failed request=%s action=%s: %v", request.RequestID, request.Action, auditErr)
+			}
+		}
+		writeResponse(conn, Response{Version: protocolVersion, RequestID: request.RequestID, OK: false, Error: &ErrorResponse{Code: code, Message: err.Error()}})
+		return
+	}
+
+	if privileged {
+		if auditErr := audit.Record(AuditEvent{RequestID: request.RequestID, Action: request.Action, UserID: request.UserID, Role: request.Role, PeerPID: peer.PID, PeerUID: peer.UID, PeerGID: peer.GID, Phase: "after", Outcome: "success"}); auditErr != nil {
+			log.Printf("audit write failed request=%s action=%s: %v", request.RequestID, request.Action, auditErr)
+		}
+	}
+
+	writeResponse(conn, Response{Version: protocolVersion, RequestID: request.RequestID, OK: true, Data: data})
+}
+
+func contextForAction(action string) (context.Context, context.CancelFunc) {
+	if action == actionServiceRestart {
+		return context.WithTimeout(context.Background(), 10*time.Second)
+	}
+	return context.WithCancel(context.Background())
+}
+
+func configuredAllowedPeerUID() (uint32, bool) {
+	value := strings.TrimSpace(os.Getenv("NEXOS_AGENT_ALLOWED_PEER_UID"))
+	if value == "" {
+		return 0, false
+	}
+	uid, err := strconv.ParseUint(value, 10, 32)
+	if err != nil {
+		log.Printf("invalid NEXOS_AGENT_ALLOWED_PEER_UID: %v", err)
+		return 0, false
+	}
+	return uint32(uid), true
 }
 
 func validateRequest(request Request) error {
@@ -206,6 +257,9 @@ func validateRequest(request Request) error {
 	}
 	if request.UserID != "" && len(request.UserID) > 128 {
 		return fmt.Errorf("userId must be at most 128 characters")
+	}
+	if request.Role != "" && len(request.Role) > 64 {
+		return fmt.Errorf("role must be at most 64 characters")
 	}
 	if request.Payload != nil && len(request.Payload) > maxRequestSize {
 		return fmt.Errorf("payload exceeds request size limit")
@@ -228,8 +282,7 @@ func validateSocketPath(path string) error {
 
 func writeResponse(conn net.Conn, response Response) {
 	_ = conn.SetWriteDeadline(time.Now().Add(readTimeout))
-	encoder := json.NewEncoder(conn)
-	if err := encoder.Encode(response); err != nil {
+	if err := json.NewEncoder(conn).Encode(response); err != nil {
 		log.Printf("response write error: %v", err)
 	}
 }

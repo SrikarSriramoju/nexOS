@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -65,6 +66,28 @@ func TestValidateRequest(t *testing.T) {
 	}
 }
 
+func TestLookupGroupID(t *testing.T) {
+	currentGroup, err := user.Current()
+	if err != nil {
+		t.Fatalf("current user lookup: %v", err)
+	}
+	group, err := user.LookupGroupId(currentGroup.Gid)
+	if err != nil {
+		t.Fatalf("current group lookup: %v", err)
+	}
+	gid, err := lookupGroupID(group.Name)
+	if err != nil {
+		t.Fatalf("lookupGroupID() error = %v", err)
+	}
+	if gid <= 0 {
+		t.Fatalf("lookupGroupID() returned invalid gid %d", gid)
+	}
+
+	if _, err := lookupGroupID("nexos-agent-group-that-does-not-exist"); err == nil {
+		t.Fatal("expected unknown group to be rejected")
+	}
+}
+
 func TestValidateSocketPath(t *testing.T) {
 	if err := validateSocketPath("/run/nexos-agent.sock"); err != nil {
 		t.Fatalf("expected valid Unix socket path: %v", err)
@@ -97,7 +120,7 @@ func TestPingOverUnixSocket(t *testing.T) {
 		if acceptErr != nil {
 			return
 		}
-		handleConnection(conn)
+		handleConnection(conn, NewActionRegistry(), NewAuditLogger(filepath.Join(t.TempDir(), "audit.jsonl")))
 	}()
 
 	conn, err := net.DialTimeout("unix", socketPath, time.Second)
@@ -145,7 +168,7 @@ func TestHandleConnectionRejectsUnknownFields(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		handleConnection(server)
+		handleConnection(server, NewActionRegistry(), NewAuditLogger(filepath.Join(t.TempDir(), "audit.jsonl")))
 	}()
 
 	_, err := client.Write([]byte(`{"version":"v1","requestId":"req-1","action":"ping","unknown":true}` + "\n"))
@@ -171,7 +194,7 @@ func TestHandleConnectionRejectsTrailingJson(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		handleConnection(server)
+		handleConnection(server, NewActionRegistry(), NewAuditLogger(filepath.Join(t.TempDir(), "audit.jsonl")))
 	}()
 
 	_, err := client.Write([]byte(`{"version":"v1","requestId":"req-1","action":"ping"} {}` + "\n"))
@@ -211,7 +234,7 @@ func TestInvalidRequestErrorPreservesRequestID(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		handleConnection(server)
+		handleConnection(server, NewActionRegistry(), NewAuditLogger(filepath.Join(t.TempDir(), "audit.jsonl")))
 	}()
 
 	request := `{"version":"v9","requestId":"req-preserve","action":"ping"}` + "\n"
@@ -237,7 +260,7 @@ func TestHandleConnectionTimeoutCanReturnError(t *testing.T) {
 	if err := client.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	go handleConnection(server)
+	go handleConnection(server, NewActionRegistry(), NewAuditLogger(filepath.Join(t.TempDir(), "audit.jsonl")))
 
 	err := make(chan error, 1)
 	go func() {
