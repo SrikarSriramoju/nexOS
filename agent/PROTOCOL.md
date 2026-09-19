@@ -136,17 +136,19 @@ Only actions explicitly registered by the agent may execute.
 |---|---|---|
 | `ping` | `{}` | `{ "pong": true }` |
 
-### Planned privileged actions
+### Privileged actions
 
-These names are protocol reservations, not permission grants. They must not be implemented until their individual schemas, authorization rules, audit events, and tests are complete.
+`mount` is implemented as a narrowly constrained Stage 4 action. It is Admin-only, requires the trusted OS peer identity, accepts only a USB persistent device path, an allow-listed filesystem type, and a derived mount name, and always mounts read-only.
 
+Other names remain protocol reservations, not permission grants. They must not be implemented until their individual schemas, authorization rules, audit events, and tests are complete.
+
+- `mount`
 - `terminal.open`
 - `system.reboot`
 - `system.shutdown`
 - `network.interface`
 - `package.install`
 - `service.restart`
-- `mount`
 - `unmount`
 - `pool.create`
 
