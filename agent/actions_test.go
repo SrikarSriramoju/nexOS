@@ -125,3 +125,34 @@ func TestServiceRestartMapsTimeout(t *testing.T) {
 		t.Fatalf("error = %v, want %s", err, errTimeout)
 	}
 }
+
+func TestDecodeMountPayload(t *testing.T) {
+	valid := `{"device":"/dev/disk/by-id/usb-Test-1","mountName":"usb-test","filesystem":"ext4"}`
+	payload, err := decodeMountPayload(json.RawMessage(valid))
+	if err != nil || payload.MountName != "usb-test" { t.Fatalf("decode = %#v, %v", payload, err) }
+	for _, raw := range []string{
+		`{"device":"/dev/sda1","mountName":"usb-test","filesystem":"ext4"}`,
+		`{"device":"/dev/disk/by-id/usb-Test-1","mountName":"../escape","filesystem":"ext4"}`,
+		`{"device":"/dev/disk/by-id/usb-Test-1","mountName":"usb-test","filesystem":"tmpfs"}`,
+		`{"device":"/dev/disk/by-id/usb-Test-1","mountName":"usb-test","filesystem":"ext4","options":"rw"}`,
+	} {
+		if _, err := decodeMountPayload(json.RawMessage(raw)); err == nil { t.Fatalf("expected rejection for %s", raw) }
+	}
+}
+
+func TestBuildMountCommandIsReadOnlyAndFixed(t *testing.T) {
+	name, args := buildMountCommand("/dev/sdb1", "/DATA/nexos-mounts/usb-test", "ext4")
+	if name != mountCommandPath { t.Fatalf("command = %q", name) }
+	want := []string{"-r", "-t", "ext4", "/dev/sdb1", "/DATA/nexos-mounts/usb-test"}
+	if !reflect.DeepEqual(args, want) { t.Fatalf("args = %#v, want %#v", args, want) }
+}
+
+func TestMountUsesRunnerWithoutShell(t *testing.T) {
+	runner := &fakeCommandRunner{}
+	registry := NewActionRegistryWithDependencies(runner, func(string) error { return nil })
+	handler, ok := registry.Handler(actionMount)
+	if !ok { t.Fatal("mount handler not registered") }
+	_, err := handler(context.Background(), Request{Payload: json.RawMessage(`{"device":"/dev/disk/by-id/usb-Test-1","mountName":"usb-test","filesystem":"ext4"}`)})
+	if err == nil || runner.name != mountCommandPath { t.Fatalf("runner command=%q err=%v", runner.name, err) }
+	if !reflect.DeepEqual(runner.args, []string{"-r","-t","ext4","/dev/disk/by-id/usb-Test-1","/DATA/nexos-mounts/usb-test"}) { t.Fatalf("runner args=%#v", runner.args) }
+}
