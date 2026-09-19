@@ -211,8 +211,6 @@ func buildMountCommand(device, target, filesystem string) (string, []string) {
     return mountCommandPath, []string{"-r", "-t", filesystem, device, target}
 }
 
-type mountDeviceValidator func(string) (string, error)
-
 func handleMount(runner commandRunner, prepare mountTargetPreparer, validateDevice mountDeviceValidator) ActionHandler {
     return func(ctx context.Context, request Request) (map[string]any, error) {
         payload, err := decodeMountPayload(request.Payload)
