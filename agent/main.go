@@ -184,7 +184,7 @@ func handleConnection(conn net.Conn, registry *ActionRegistry, audit *AuditLogge
 	}
 
 	peer := PeerCredentials{}
-	if request.Action == actionServiceRestart {
+	if isPrivilegedAction(request.Action) {
 		var err error
 		peer, err = getPeerCredentials(conn)
 		if err != nil {
@@ -212,9 +212,9 @@ func handleConnection(conn net.Conn, registry *ActionRegistry, audit *AuditLogge
 	ctx, cancel := contextForAction(request.Action)
 	defer cancel()
 
-	privileged := request.Action == actionServiceRestart
+	privileged := isPrivilegedAction(request.Action)
 	if privileged {
-		if err := audit.Record(AuditEvent{RequestID: request.RequestID, Action: request.Action, UserID: request.UserID, Role: request.Role, PeerPID: peer.PID, PeerUID: peer.UID, PeerGID: peer.GID, Phase: "before", Outcome: "accepted"}); err != nil {
+		if err := audit.Record(AuditEvent{RequestID: request.RequestID, Action: request.Action, UserID: request.UserID, Role: request.Role, PeerPID: peer.PID, PeerUID: peer.UID, PeerGID: peer.GID, Phase: "before", Outcome: "accepted", Target: auditTarget(request)}); err != nil {
 			writeResponse(conn, Response{Version: protocolVersion, RequestID: request.RequestID, OK: false, Error: &ErrorResponse{Code: errInternalError, Message: "privileged action audit is unavailable"}})
 			return
 		}
@@ -228,7 +228,7 @@ func handleConnection(conn net.Conn, registry *ActionRegistry, audit *AuditLogge
 			code = actionErr.code
 		}
 		if privileged {
-			if auditErr := audit.Record(AuditEvent{RequestID: request.RequestID, Action: request.Action, UserID: request.UserID, Role: request.Role, PeerPID: peer.PID, PeerUID: peer.UID, PeerGID: peer.GID, Phase: "after", Outcome: "failed", ErrorCode: code}); auditErr != nil {
+			if auditErr := audit.Record(AuditEvent{RequestID: request.RequestID, Action: request.Action, UserID: request.UserID, Role: request.Role, PeerPID: peer.PID, PeerUID: peer.UID, PeerGID: peer.GID, Phase: "after", Outcome: "failed", ErrorCode: code, Target: auditTarget(request)}); auditErr != nil {
 				log.Printf("audit write failed request=%s action=%s: %v", request.RequestID, request.Action, auditErr)
 			}
 		}
@@ -237,7 +237,7 @@ func handleConnection(conn net.Conn, registry *ActionRegistry, audit *AuditLogge
 	}
 
 	if privileged {
-		if auditErr := audit.Record(AuditEvent{RequestID: request.RequestID, Action: request.Action, UserID: request.UserID, Role: request.Role, PeerPID: peer.PID, PeerUID: peer.UID, PeerGID: peer.GID, Phase: "after", Outcome: "success"}); auditErr != nil {
+		if auditErr := audit.Record(AuditEvent{RequestID: request.RequestID, Action: request.Action, UserID: request.UserID, Role: request.Role, PeerPID: peer.PID, PeerUID: peer.UID, PeerGID: peer.GID, Phase: "after", Outcome: "success", Target: auditTarget(request)}); auditErr != nil {
 			log.Printf("audit write failed request=%s action=%s: %v", request.RequestID, request.Action, auditErr)
 		}
 	}
@@ -293,4 +293,18 @@ func writeResponse(conn net.Conn, response Response) {
 	if err := json.NewEncoder(conn).Encode(response); err != nil {
 		log.Printf("response write error: %v", err)
 	}
+}
+
+func auditTarget(request Request) string {
+	if request.Action == actionServiceRestart {
+		var payload struct{ Service string `json:"service"` }
+		_ = json.Unmarshal(request.Payload, &payload)
+		return payload.Service
+	}
+	if request.Action == actionMount {
+		var payload mountPayload
+		_ = json.Unmarshal(request.Payload, &payload)
+		return mountTargetPath(payload.MountName)
+	}
+	return ""
 }
