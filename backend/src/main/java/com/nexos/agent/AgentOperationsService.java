@@ -21,7 +21,19 @@ public class AgentOperationsService {
 
     public JsonNode restartService(String service) {
         User user = authenticatedUser();
-        return agentClient.restartService(user.getUsername(), user.getRole(), service);
+        return agentClient.restartService(user.getUsername(), toAgentRole(user.getRole()), service);
+    }
+
+    private static String toAgentRole(String applicationRole) {
+        if (applicationRole == null) {
+            throw new IllegalStateException("authenticated user role is required");
+        }
+        return switch (applicationRole.trim().toUpperCase(java.util.Locale.ROOT)) {
+            case "ADMIN" -> "Admin";
+            case "OPERATOR" -> "Operator";
+            case "VIEWER" -> "Viewer";
+            default -> throw new IllegalStateException("unsupported authenticated user role");
+        };
     }
 
     private static User authenticatedUser() {
