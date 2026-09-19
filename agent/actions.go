@@ -20,6 +20,8 @@ type ActionRegistry struct { handlers map[string]ActionHandler }
 
 type mountTargetPreparer func(path string) error
 
+type mountDeviceValidator func(string) (string, error)
+
 func NewActionRegistry() *ActionRegistry {
     return NewActionRegistryWithDependencies(execCommandRunner{}, prepareMountTarget)
 }
@@ -209,11 +211,13 @@ func buildMountCommand(device, target, filesystem string) (string, []string) {
     return mountCommandPath, []string{"-r", "-t", filesystem, device, target}
 }
 
-func handleMount(runner commandRunner, prepare mountTargetPreparer) ActionHandler {
+type mountDeviceValidator func(string) (string, error)
+
+func handleMount(runner commandRunner, prepare mountTargetPreparer, validateDevice mountDeviceValidator) ActionHandler {
     return func(ctx context.Context, request Request) (map[string]any, error) {
         payload, err := decodeMountPayload(request.Payload)
         if err != nil { return nil, err }
-        resolved, err := validateUSBBlockDevice(payload.Device)
+        resolved, err := validateDevice(payload.Device)
         if err != nil { return nil, err }
         target := mountTargetPath(payload.MountName)
         if err := prepare(target); err != nil {
