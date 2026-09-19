@@ -23,18 +23,18 @@ type mountTargetPreparer func(path string) error
 type mountDeviceValidator func(string) (string, error)
 
 func NewActionRegistry() *ActionRegistry {
-    return NewActionRegistryWithDependencies(execCommandRunner{}, prepareMountTarget)
+    return NewActionRegistryWithDependencies(execCommandRunner{}, prepareMountTarget, validateUSBBlockDevice)
 }
 
 func NewActionRegistryWithRunner(runner commandRunner) *ActionRegistry {
-    return NewActionRegistryWithDependencies(runner, prepareMountTarget)
+    return NewActionRegistryWithDependencies(runner, prepareMountTarget, validateUSBBlockDevice)
 }
 
-func NewActionRegistryWithDependencies(runner commandRunner, prepare mountTargetPreparer) *ActionRegistry {
+func NewActionRegistryWithDependencies(runner commandRunner, prepare mountTargetPreparer, validateDevice mountDeviceValidator) *ActionRegistry {
     return &ActionRegistry{handlers: map[string]ActionHandler{
         actionPing: handlePing,
         actionServiceRestart: handleServiceRestart(runner),
-        actionMount: handleMount(runner, prepare),
+        actionMount: handleMount(runner, prepare, validateDevice),
     }}
 }
 
