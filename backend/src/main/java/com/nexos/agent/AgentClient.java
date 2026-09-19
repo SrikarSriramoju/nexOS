@@ -76,6 +76,7 @@ public class AgentClient {
                 .put("version", PROTOCOL_VERSION)
                 .put("requestId", UUID.randomUUID().toString())
                 .put("userId", userId)
+                .put("role", role)
                 .put("action", action)
                 .set("payload", payload);
 
