@@ -1,8 +1,8 @@
 # NexOS Agent — Stage 2E: Spring Boot AgentClient
 
-**Status:** IN PROGRESS  
+**Status:** VERIFIED  
 **Parent:** `task-04-nexos-agent.md`  
-**Branch:** `phase-5-stage-2e-agent-client`
+**Branch:** `phase-5-stage-2e-b-backend-integration`
 
 ## Goal
 
