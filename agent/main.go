@@ -246,8 +246,8 @@ func handleConnection(conn net.Conn, registry *ActionRegistry, audit *AuditLogge
 }
 
 func contextForAction(action string) (context.Context, context.CancelFunc) {
-	if action == actionServiceRestart {
-		return context.WithTimeout(context.Background(), 10*time.Second)
+	if action == actionServiceRestart || action == actionMount {
+		return context.WithTimeout(context.Background(), 15*time.Second)
 	}
 	return context.WithCancel(context.Background())
 }
@@ -303,7 +303,9 @@ func auditTarget(request Request) string {
 	}
 	if request.Action == actionMount {
 		var payload mountPayload
-		_ = json.Unmarshal(request.Payload, &payload)
+		if err := json.Unmarshal(request.Payload, &payload); err != nil || !validMountName(payload.MountName) {
+			return ""
+		}
 		return mountTargetPath(payload.MountName)
 	}
 	return ""
