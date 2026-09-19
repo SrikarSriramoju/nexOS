@@ -120,7 +120,7 @@ func TestPingOverUnixSocket(t *testing.T) {
 		if acceptErr != nil {
 			return
 		}
-		handleConnection(conn, NewActionRegistry(), NewAuditLogger(filepath.Join(t.TempDir(), "audit.jsonl")))
+		handleConnection(conn, NewActionRegistry(), NewAuditLogger(filepath.Join(t.TempDir(), "audit.jsonl")), uint32(os.Getuid()))
 	}()
 
 	conn, err := net.DialTimeout("unix", socketPath, time.Second)
@@ -168,7 +168,7 @@ func TestHandleConnectionRejectsUnknownFields(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		handleConnection(server, NewActionRegistry(), NewAuditLogger(filepath.Join(t.TempDir(), "audit.jsonl")))
+		handleConnection(server, NewActionRegistry(), NewAuditLogger(filepath.Join(t.TempDir(), "audit.jsonl")), uint32(os.Getuid()))
 	}()
 
 	_, err := client.Write([]byte(`{"version":"v1","requestId":"req-1","action":"ping","unknown":true}` + "\n"))
@@ -194,7 +194,7 @@ func TestHandleConnectionRejectsTrailingJson(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		handleConnection(server, NewActionRegistry(), NewAuditLogger(filepath.Join(t.TempDir(), "audit.jsonl")))
+		handleConnection(server, NewActionRegistry(), NewAuditLogger(filepath.Join(t.TempDir(), "audit.jsonl")), uint32(os.Getuid()))
 	}()
 
 	_, err := client.Write([]byte(`{"version":"v1","requestId":"req-1","action":"ping"} {}` + "\n"))
@@ -234,7 +234,7 @@ func TestInvalidRequestErrorPreservesRequestID(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		handleConnection(server, NewActionRegistry(), NewAuditLogger(filepath.Join(t.TempDir(), "audit.jsonl")))
+		handleConnection(server, NewActionRegistry(), NewAuditLogger(filepath.Join(t.TempDir(), "audit.jsonl")), uint32(os.Getuid()))
 	}()
 
 	request := `{"version":"v9","requestId":"req-preserve","action":"ping"}` + "\n"
@@ -260,7 +260,7 @@ func TestHandleConnectionTimeoutCanReturnError(t *testing.T) {
 	if err := client.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	go handleConnection(server, NewActionRegistry(), NewAuditLogger(filepath.Join(t.TempDir(), "audit.jsonl")))
+	go handleConnection(server, NewActionRegistry(), NewAuditLogger(filepath.Join(t.TempDir(), "audit.jsonl")), uint32(os.Getuid()))
 
 	err := make(chan error, 1)
 	go func() {

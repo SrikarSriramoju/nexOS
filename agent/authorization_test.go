@@ -24,7 +24,7 @@ func TestAuthorizePingDoesNotRequirePrivilegedRole(t *testing.T) {
 }
 
 func TestAuthorizeUnknownActionDoesNotGrantAccess(t *testing.T) {
-	err := authorizeActionWithPeer(Request{Version: protocolVersion, RequestID: "req-1", UserID: "admin", Role: string(RoleAdmin), Action: "unknown.action"}, PeerCredentials{UID: 1000}, 1000, true)
+	err := authorizeActionWithPeer(Request{Version: protocolVersion, RequestID: "req-1", UserID: "admin", Role: string(RoleAdmin), Action: "unknown.action"}, PeerCredentials{UID: 1000}, 1000)
 	if err != nil {
 		t.Fatalf("unexpected authorization error for unknown action: %v", err)
 	}
@@ -51,21 +51,21 @@ func TestAuthorizeServiceRestartViewerForbidden(t *testing.T) {
 }
 
 func TestAuthorizeServiceRestartAdminAllowedWithTrustedPeer(t *testing.T) {
-	err := authorizeActionWithPeer(Request{Version: protocolVersion, RequestID: "req-1", UserID: "admin", Role: string(RoleAdmin), Action: actionServiceRestart}, PeerCredentials{UID: 1000}, 1000, true)
+	err := authorizeActionWithPeer(Request{Version: protocolVersion, RequestID: "req-1", UserID: "admin", Role: string(RoleAdmin), Action: actionServiceRestart}, PeerCredentials{UID: 1000}, 1000)
 	if err != nil {
 		t.Fatalf("expected admin service restart authorization: %v", err)
 	}
 }
 
 func TestAuthorizeServiceRestartOperatorAllowedWithTrustedPeer(t *testing.T) {
-	err := authorizeActionWithPeer(Request{Version: protocolVersion, RequestID: "req-1", UserID: "operator", Role: string(RoleOperator), Action: actionServiceRestart}, PeerCredentials{UID: 1000}, 1000, true)
+	err := authorizeActionWithPeer(Request{Version: protocolVersion, RequestID: "req-1", UserID: "operator", Role: string(RoleOperator), Action: actionServiceRestart}, PeerCredentials{UID: 1000}, 1000)
 	if err != nil {
 		t.Fatalf("expected operator service restart authorization: %v", err)
 	}
 }
 
 func TestAuthorizeServiceRestartRejectsUntrustedPeer(t *testing.T) {
-	err := authorizeActionWithPeer(Request{Version: protocolVersion, RequestID: "req-1", UserID: "admin", Role: string(RoleAdmin), Action: actionServiceRestart}, PeerCredentials{UID: 2000}, 1000, true)
+	err := authorizeActionWithPeer(Request{Version: protocolVersion, RequestID: "req-1", UserID: "admin", Role: string(RoleAdmin), Action: actionServiceRestart}, PeerCredentials{UID: 2000}, 1000)
 	if err == nil {
 		t.Fatal("expected untrusted peer to be rejected")
 	}
@@ -75,7 +75,7 @@ func TestAuthorizeServiceRestartRejectsUntrustedPeer(t *testing.T) {
 }
 
 func TestAuthorizeServiceRestartFailsClosedWhenPeerUIDNotConfigured(t *testing.T) {
-	err := authorizeActionWithPeer(Request{Version: protocolVersion, RequestID: "req-1", UserID: "admin", Role: string(RoleAdmin), Action: actionServiceRestart}, PeerCredentials{UID: 1000}, 0, false)
+	err := authorizeActionWithPeer(Request{Version: protocolVersion, RequestID: "req-1", UserID: "admin", Role: string(RoleAdmin), Action: actionServiceRestart}, PeerCredentials{UID: 1000}, 0)
 	if err == nil {
 		t.Fatal("expected missing trusted peer configuration to fail closed")
 	}

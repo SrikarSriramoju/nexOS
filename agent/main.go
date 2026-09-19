@@ -52,6 +52,7 @@ type ErrorResponse struct {
 func main() {
 	socketPath := flag.String("socket", "/run/nexos-agent.sock", "Unix domain socket path")
 	socketGroup := flag.String("socket-group", defaultSocketGroup, "Unix socket group")
+	allowedPeerUser := flag.String("allowed-peer-user", "", "Required: the exact Unix username of the trusted caller (e.g., nexos-backend)")
 	flag.Parse()
 
 	if err := validateSocketPath(*socketPath); err != nil {
@@ -60,6 +61,10 @@ func main() {
 	groupID, err := lookupGroupID(*socketGroup)
 	if err != nil {
 		log.Fatalf("invalid socket group: %v", err)
+	}
+	allowedPeerUID, err := lookupUserUID(*allowedPeerUser)
+	if err != nil {
+		log.Fatalf("invalid allowed peer user: %v", err)
 	}
 
 	if err := os.Remove(*socketPath); err != nil && !os.IsNotExist(err) {
@@ -117,7 +122,7 @@ func main() {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			handleConnection(conn, registry, audit)
+			handleConnection(conn, registry, audit, allowedPeerUID)
 		}()
 	}
 }
@@ -138,7 +143,23 @@ func lookupGroupID(groupName string) (int, error) {
 	return gid, nil
 }
 
-func handleConnection(conn net.Conn, registry *ActionRegistry, audit *AuditLogger) {
+func lookupUserUID(userName string) (uint32, error) {
+	userName = strings.TrimSpace(userName)
+	if userName == "" {
+		return 0, fmt.Errorf("allowed-peer-user is required")
+	}
+	u, err := user.Lookup(userName)
+	if err != nil {
+		return 0, fmt.Errorf("lookup user %q: %w", userName, err)
+	}
+	uid, err := strconv.ParseUint(u.Uid, 10, 32)
+	if err != nil {
+		return 0, fmt.Errorf("invalid uid %q for user %q", u.Uid, userName)
+	}
+	return uint32(uid), nil
+}
+
+func handleConnection(conn net.Conn, registry *ActionRegistry, audit *AuditLogger, allowedPeerUID uint32) {
 	defer conn.Close()
 	_ = conn.SetReadDeadline(time.Now().Add(readTimeout))
 
@@ -172,8 +193,7 @@ func handleConnection(conn net.Conn, registry *ActionRegistry, audit *AuditLogge
 		}
 	}
 
-	allowedPeerUID, hasAllowedPeerUID := configuredAllowedPeerUID()
-	if err := authorizeActionWithPeer(request, peer, allowedPeerUID, hasAllowedPeerUID); err != nil {
+	if err := authorizeActionWithPeer(request, peer, allowedPeerUID); err != nil {
 		code := errUnauthorized
 		var authErr *authorizationError
 		if errors.As(err, &authErr) {
@@ -232,18 +252,6 @@ func contextForAction(action string) (context.Context, context.CancelFunc) {
 	return context.WithCancel(context.Background())
 }
 
-func configuredAllowedPeerUID() (uint32, bool) {
-	value := strings.TrimSpace(os.Getenv("NEXOS_AGENT_ALLOWED_PEER_UID"))
-	if value == "" {
-		return 0, false
-	}
-	uid, err := strconv.ParseUint(value, 10, 32)
-	if err != nil {
-		log.Printf("invalid NEXOS_AGENT_ALLOWED_PEER_UID: %v", err)
-		return 0, false
-	}
-	return uint32(uid), true
-}
 
 func validateRequest(request Request) error {
 	if request.Version != protocolVersion {

@@ -35,14 +35,11 @@ func authorizeAction(request Request) error {
 
 // authorizeActionWithPeer is the privileged-operation gate. An application
 // role is not sufficient by itself; the Unix peer must also be trusted.
-func authorizeActionWithPeer(request Request, peer PeerCredentials, allowedPeerUID uint32, hasAllowedPeerUID bool) error {
+func authorizeActionWithPeer(request Request, peer PeerCredentials, allowedPeerUID uint32) error {
 	if err := authorizeAction(request); err != nil {
 		return err
 	}
 	if request.Action == actionServiceRestart {
-		if !hasAllowedPeerUID {
-			return forbiddenError("privileged peer identity is not configured")
-		}
 		if peer.UID != allowedPeerUID {
 			return forbiddenError("operating-system caller is not trusted")
 		}
