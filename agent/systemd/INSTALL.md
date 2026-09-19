@@ -106,7 +106,6 @@ Expected file mode is `0600`.
 
 ## Development note
 
-Stage 2D currently uses `NEXOS_AGENT_ALLOWED_PEER_UID` as a temporary trusted
 peer identity gate for privileged requests. Do not treat this environment
 variable as the final production authorization mechanism. The production
 boundary will be finalized together with the Spring Boot AgentClient and

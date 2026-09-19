@@ -48,7 +48,7 @@ Failure to write the pre-execution audit event fails closed and prevents the pri
 
 ## Trusted caller model
 
-Stage 2B's `NEXOS_AGENT_ALLOWED_PEER_UID` remains available for development verification. The systemd socket's `root:nexos-agent-clients` ownership and `0660` mode establish the production transport boundary. The temporary UID environment gate must be replaced/removed when the Spring Boot systemd identity is finalized and the AgentClient integration is implemented.
+ The systemd socket's `root:nexos-agent-clients` ownership and `0660` mode establish the production transport boundary. The temporary UID environment gate must be replaced/removed when the Spring Boot systemd identity is finalized and the AgentClient integration is implemented.
 
 ## Verification gate
 
