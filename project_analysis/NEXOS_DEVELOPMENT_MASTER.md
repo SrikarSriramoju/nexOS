@@ -520,6 +520,9 @@ Never implement:
 | 2D | Systemd + Audit + VM Verification | VERIFIED |
 | 2E | Spring Boot AgentClient | VERIFIED |
 | 2E-B | Backend Integration / E2E | VERIFIED |
+| 3 | Production OS Peer Identity | VERIFIED |
+| 4 | Additional Privileged Operations | PLANNED |
+| 5 | PTY / Session Infrastructure | PLANNED |
 | Future | Additional privileged operations | PLANNED |
 | Future | PTY/session infrastructure | PLANNED |
 
@@ -830,7 +833,7 @@ The privileged bridge operates as a root systemd service with a controlled local
 
 # 18. Phase 5 Stage 2E — Spring Boot AgentClient
 
-Status: IN PROGRESS
+Status: VERIFIED
 
 ## Objective
 
@@ -887,7 +890,7 @@ Connect unprivileged Spring Boot to nexos-agent over Unix-domain RPC.
 
 # 19. Phase 5 Stage 2E-B — Backend Integration / E2E
 
-Status: IN PROGRESS
+Status: VERIFIED
 
 ## Objective
 
@@ -994,43 +997,49 @@ The verification harness must:
 
 Phase 5 is not complete when Stage 2E-B passes. Additional agent architecture remains.
 
-## 20.1 Privileged operations
+## 20. Remaining Phase 5 Work
 
-Introduce operations incrementally:
+Phase 5 is not complete after Stage 3. The next work is incremental privileged-operation expansion followed by PTY/session infrastructure and the Phase 5 security gate.
+
+### 20.1 Stage 4 — Additional Privileged Operations
+
+Status: PLANNED
+
+Initial safe sequence:
 
     ping
       ↓
     service.restart
-      ↓
-    package allow-list operations
       ↓
     mount/unmount
       ↓
     network changes
       ↓
     reboot/shutdown
-      ↓
-    PTY/session infrastructure
 
-Destructive operations must be tested in an isolated VM first.
+Each operation requires its own strict payload schema, authorization rule, allow-list or direct syscall/library boundary, timeout, audit coverage, unit tests, and isolated VM verification where appropriate.
 
-## 20.2 Production peer identity
+Destructive operations must be tested in an isolated VM before real-host use.
 
-The development mechanism:
+The first Stage 4 operation should be `mount`, implemented narrowly rather than as a generic arbitrary mount interface.
 
-    NEXOS_AGENT_ALLOWED_PEER_UID
+### 20.2 Stage 5 — PTY / Session Infrastructure
 
-is temporary.
+Status: PLANNED
 
-It must not become the final production authorization mechanism.
+PTY allocation belongs behind `nexos-agent`; the browser terminal itself remains Phase 6. Terminal shells must run as a restricted non-root user.
 
-The production boundary should use the intended systemd/socket/group identity model and explicit authorization.
+### 20.3 Production peer identity
 
-## 20.3 Capability minimization
+Status: VERIFIED in Stage 3.
 
-Where practical, reduce root authority to the minimum Linux capabilities required by each operation.
+The temporary `NEXOS_AGENT_ALLOWED_PEER_UID` development mechanism has been removed. Production privileged authorization now requires the configured `--allowed-peer-user` account and matching Linux `SO_PEERCRED` UID for privileged operations.
 
-## 20.4 Complete audit coverage
+### 20.4 Capability minimization
+
+Reduce root authority to the minimum Linux capabilities required by each operation where practical.
+
+### 20.5 Complete audit coverage
 
 Every privileged mutation must record:
 
@@ -1039,10 +1048,6 @@ Every privileged mutation must record:
 - target/resource
 - result
 - timestamp
-
-## 20.5 PTY infrastructure
-
-PTY infrastructure belongs behind the agent boundary, while the browser terminal itself belongs to Phase 6.
 
 ---
 

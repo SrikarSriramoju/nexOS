@@ -151,7 +151,7 @@ System power is explicitly described as **battery-side power, not wall power**. 
 
 **Primary task:** `task-04-nexos-agent.md`
 
-**Current starting condition:** no existing `nexos-agent` implementation was found in the repository search; Phase 5 therefore begins with the agent as a new standalone Go component.
+**Historical starting condition:** no existing `nexos-agent` implementation was found during the original Phase 5 recovery analysis. Phase 5 has since been implemented and verified incrementally.
 
 **Completed Phase 5 stages:**
 
@@ -161,6 +161,8 @@ System power is explicitly described as **battery-side power, not wall power**. 
 - **Stage 2C — First privileged action: VERIFIED in unit tests.** `service.restart` uses a strict service allow-list, fixed `/usr/bin/systemctl` argv, no shell, bounded execution, and structured error/timeout mapping.
 - **Stage 2D — Systemd + audit + isolated VM verification: VERIFIED.** Root systemd service, Unix-only socket, `root:nexos-agent-clients` 0660 boundary, conservative hardening, JSONL audit trail, harmless service restart, disallowed-service rejection, and no TCP listener were verified in an isolated Ubuntu VM. A startup race in `ExecStartPost` was fixed by having the agent set socket group/permissions itself.
 - **Stage 2E — Spring Boot AgentClient: VERIFIED.** Unix-domain transport, bounded request/response handling, timeout, response validation, fail-closed exception types, backend tests, and live privileged E2E verification are complete.
+- **Stage 2E-B — Backend Integration / E2E: VERIFIED.** Authenticated Spring Boot requests successfully crossed the AF_UNIX boundary to the root agent and restarted the allow-listed test service in an isolated systemd environment.
+- **Stage 3 — Production OS peer identity: VERIFIED.** The temporary UID environment override was removed; the agent now requires `--allowed-peer-user` and enforces matching Linux `SO_PEERCRED` UID. Rogue same-group users were rejected in isolated verification while the legitimate `nexos-backend` caller succeeded.
 
 **Phase 5 implementation sequence:**
 
@@ -270,7 +272,10 @@ Phase 5  nexos-agent                               IN PROGRESS
    ├─ Stage 2B                                   VERIFIED
    ├─ Stage 2C                                   VERIFIED
    ├─ Stage 2D                                   VERIFIED
-   └─ Stage 2E                                   IN PROGRESS
+   ├─ Stage 2E                                   VERIFIED
+   ├─ Stage 2E-B                                 VERIFIED
+   ├─ Stage 3                                   VERIFIED
+   └─ Stage 4                                   PLANNED
    ↓
 Phase 6  Web Terminal                              PLANNED
    ↓
@@ -318,9 +323,11 @@ Do not mark a phase `VERIFIED` simply because files were created.
 
 ## 8. Current Resume Point
 
-**Resumed Phase 5 — privileged `nexos-agent`, Stage 2E — Spring Boot AgentClient** is now the active development stage.
+**Resumed Phase 5 — privileged `nexos-agent`, Stage 4 — Additional Privileged Operations** is the next active development stage.
 
-The next phase after successful Phase 5 verification is **Resumed Phase 6 — Web Terminal**.
+Stage 3 (production OS peer identity) is VERIFIED. The first Stage 4 operation is planned as a narrowly constrained `mount` handler, followed by `unmount`, network changes, reboot/shutdown, and then PTY/session infrastructure.
+
+Phase 6 — Web Terminal remains downstream of Phase 5 and is not the immediate next implementation stage.
 
 ## 9. Decision Rule for Future Agents
 
