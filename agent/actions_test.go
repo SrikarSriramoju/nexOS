@@ -149,7 +149,7 @@ func TestBuildMountCommandIsReadOnlyAndFixed(t *testing.T) {
 
 func TestMountUsesRunnerWithoutShell(t *testing.T) {
 	runner := &fakeCommandRunner{}
-	registry := NewActionRegistryWithDependencies(runner, func(string) error { return nil })
+	registry := NewActionRegistryWithDependencies(runner, func(string) error { return nil }, func(string) (string, error) { return "/dev/sdb1", nil })
 	handler, ok := registry.Handler(actionMount)
 	if !ok { t.Fatal("mount handler not registered") }
 	ctx, cancel := context.WithCancel(context.Background())
@@ -161,7 +161,7 @@ func TestMountUsesRunnerWithoutShell(t *testing.T) {
 
 func TestMountMapsTimeout(t *testing.T) {
 	runner := &fakeCommandRunner{}
-	registry := NewActionRegistryWithDependencies(runner, func(string) error { return nil })
+	registry := NewActionRegistryWithDependencies(runner, func(string) error { return nil }, func(string) (string, error) { return "/dev/sdb1", nil })
 	handler, _ := registry.Handler(actionMount)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Millisecond)
 	defer cancel()
