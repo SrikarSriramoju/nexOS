@@ -518,8 +518,8 @@ Never implement:
 | 2B | Authorization Boundary | VERIFIED |
 | 2C | First Privileged Action | VERIFIED |
 | 2D | Systemd + Audit + VM Verification | VERIFIED |
-| 2E | Spring Boot AgentClient | IN PROGRESS |
-| 2E-B | Backend Integration / E2E | IN PROGRESS |
+| 2E | Spring Boot AgentClient | VERIFIED |
+| 2E-B | Backend Integration / E2E | VERIFIED |
 | Future | Additional privileged operations | PLANNED |
 | Future | PTY/session infrastructure | PLANNED |
 
@@ -1495,8 +1495,8 @@ At the time this document is written:
       Stage 2B     VERIFIED
       Stage 2C     VERIFIED
       Stage 2D     VERIFIED
-      Stage 2E     IN PROGRESS
-      Stage 2E-B   IN PROGRESS
+      Stage 2E     VERIFIED
+      Stage 2E-B   VERIFIED
 
     Phase 6   PLANNED
     Phase 7   PLANNED
@@ -1508,14 +1508,14 @@ At the time this document is written:
 
 ## Immediate resume point
 
-1. Finish fresh disposable-VM verification for Stage 2E-B.
-2. Prove the Spring Boot process has the correct nexos-agent-clients supplementary group.
-3. Prove HTTP → Spring Security → AgentOperationsService → AgentClient → AF_UNIX → root agent → systemd.
-4. Verify the resulting audit record.
-5. Remove temporary development trust configuration during cleanup.
-6. Record final evidence.
-7. Complete remaining Phase 5 privileged-operation scope.
-8. Only then begin Phase 6.
+1. Preserve the verified Stage 2E/2E-B transport and backend integration boundary.
+2. Remove the temporary development peer-UID trust mechanism from production deployment.
+3. Expand the privileged agent incrementally with narrowly allow-listed operations.
+4. Add capability minimization and complete audit coverage for every privileged mutation.
+5. Add PTY/session infrastructure for the future Web Terminal.
+6. Run the Phase 5 completion/security gate.
+7. Mark Phase 5 VERIFIED only after all remaining privileged-agent requirements pass.
+8. Only then begin Phase 6 — Web Terminal.
 
 ---
 
