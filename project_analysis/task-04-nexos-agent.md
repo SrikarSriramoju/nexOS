@@ -2,13 +2,13 @@
 
 **Priority:** 🔴 High  
 **Difficulty:** Advanced  
-**Estimated time:** 12–20 hours  
-**Dependencies:** None (standalone binary; backend will call it via Java AgentClient)  
+**Status:** HISTORICAL MASTER TASK — Phase 5 implementation has been completed incrementally; current work is tracked by the Phase 5 stage documents and `NEXOS_DEVELOPMENT_MASTER.md`.  
+**Dependencies:** Spring Boot AgentClient and production OS peer identity are VERIFIED.  
 **Required for:** Task 03 (Web Terminal) and Task 02 (system/storage/network settings that need privileged ops like mount/reboot).
 
 ---
 
-## 🎯 Goal
+## 🎯 Historical Goal
 Build and deploy a small, hardened privileged agent (`nexos-agent`) that runs as root via systemd, listens ONLY on a local Unix domain socket (`/run/nexos-agent.sock`), and exposes a versioned, whitelisted API for Spring Boot to delegate root-capable operations.
 
 **Success criteria:**
@@ -31,7 +31,7 @@ Build and deploy a small, hardened privileged agent (`nexos-agent`) that runs as
 
 ---
 
-## 🔍 Root cause
+## 🔍 Historical root cause
 - **Zero agent codebase:** The `com.nexos.agent` package (or equivalent) does not exist anywhere in the repository.
 - **No Unix socket listener** — Spring Boot has no way to reach a privileged process.
 - **Architecture doc 04** explicitly mandates this two-tier model: Spring Boot (unprivileged) → nexos-agent (root, local socket) → Linux. Currently all privileged-seeming operations (if any) would have to be done directly by Spring Boot, which is unacceptable per the threat model (doc 07 §1).
@@ -207,7 +207,7 @@ If the project already has a Go module, we’ll add to it; otherwise we’ll cre
 
 ---
 
-## 🧭 Routings checklist
+## 🧭 Original routing specification
 
 Agent RPC (Unix socket, JSON):
 
@@ -248,7 +248,7 @@ Frontend → TerminalPage (WebSocket) → TerminalController → AgentClient →
 
 ---
 
-## ⚠️ Errors
+## ⚠️ Original error model
 
 | Scenario | Expected agent response | Backend handling |
 |----------|-------------------------|------------------|
