@@ -56,21 +56,13 @@ func TestHandleConnection(t *testing.T) {
 	}
 	allowedUser := currentUser.Username
 
+	// We don't want to actually mount, so let's force an error by sending an invalid device path
+	// to get NOT_FOUND, or invalid request format.
 	tests := []struct {
 		name     string
 		input    string
 		wantCode string
 	}{
-		{
-			name:     "valid request",
-			input:    `{"version":"v1","requestId":"req-123","action":"mount","device":"/dev/disk/by-id/usb-123","mountName":"physical-usb","filesystem":"vfat"}`,
-			wantCode: ErrNotImplemented,
-		},
-		{
-			name:     "trailing whitespace is allowed",
-			input:    `{"version":"v1","requestId":"req-123","action":"mount","device":"/dev/disk/by-id/usb-123","mountName":"physical-usb","filesystem":"vfat"}   ` + "\n\n",
-			wantCode: ErrNotImplemented,
-		},
 		{
 			name:     "trailing garbage",
 			input:    `{"version":"v1","requestId":"req-123","action":"mount","device":"/dev/disk/by-id/usb-123","mountName":"physical-usb","filesystem":"vfat"}garbage`,
@@ -96,6 +88,11 @@ func TestHandleConnection(t *testing.T) {
 			input:    `{"version":"v1","requestId":"req-123","action":"mount","device":"/dev/disk/by-id/usb-123","mountName":"physical-usb","filesystem":"vfat", "padding": "` + strings.Repeat("a", 5000) + `"}`,
 			wantCode: ErrInvalidRequest,
 		},
+		{
+			name:     "valid request but device not found",
+			input:    `{"version":"v1","requestId":"req-123","action":"mount","device":"/dev/disk/by-id/usb-doesnotexist","mountName":"physical-usb","filesystem":"vfat"}`,
+			wantCode: ErrNotFound,
+		},
 	}
 
 	for _, tc := range tests {
@@ -110,7 +107,7 @@ func TestHandleConnection(t *testing.T) {
 
 func TestHandleConnectionTimeout(t *testing.T) {
 	currentUser, _ := user.Current()
-	
+
 	l, err := net.Listen("unix", "test_timeout.sock")
 	if err != nil {
 		t.Fatalf("Failed to listen: %v", err)
@@ -141,7 +138,7 @@ func TestHandleConnectionTimeout(t *testing.T) {
 		handleConnection(serverConn, currentUser.Username)
 		done <- true
 	}()
-	
+
 	select {
 	case <-done:
 		// Passed
