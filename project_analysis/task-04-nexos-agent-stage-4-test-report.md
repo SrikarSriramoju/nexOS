@@ -3,7 +3,8 @@
 ## Test Environment
 - **Host OS:** Ubuntu 22.04 LTS (Local testing)
 - **Container image:** `jrei/systemd-ubuntu:22.04` (Disposable systemd environment)
-- **Repository State:** Branch `phase-5-stage-4-mount-worker`, current verified commit `649c638f931a9379662d0bbf7d95fcd9005bc507`
+- **Repository State at audit:** Branch `phase-5-stage-4-mount-worker`, audit commit `649c638f931a9379662d0bbf7d95fcd9005bc507`.
+- **Post-audit GitHub sync:** MountName tests and this report were updated directly on the branch after the audit; the resulting commits require a fresh local test run before merge.
 
 ## Automated Tests
 - **go test result:** PASS. All tests in `agent/worker/...` and `agent/...` pass correctly.
