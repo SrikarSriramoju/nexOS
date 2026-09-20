@@ -35,7 +35,8 @@ func TestValidateRequest(t *testing.T) {
 		{"invalid_device_prefix", func(r *MountRequest) { r.Device = "/dev/sda1" }, ErrForbidden},
 		{"oversized_device", func(r *MountRequest) { r.Device = "/dev/disk/by-id/usb-" + strings.Repeat("d", 237) }, ErrInvalidRequest},
 		{"empty_mount_name", func(r *MountRequest) { r.MountName = "" }, ErrInvalidRequest},
-		{"invalid_mount_name_dots", func(r *MountRequest) { r.MountName = ".." }, ErrForbidden},
+		{"invalid_mount_name_dot", func(r *MountRequest) { r.MountName = "." }, ErrForbidden},
+		{"invalid_mount_name_dotdot", func(r *MountRequest) { r.MountName = ".." }, ErrForbidden},
 		{"invalid_mount_name_slash", func(r *MountRequest) { r.MountName = "usb/1" }, ErrForbidden},
 		{"oversized_mount_name", func(r *MountRequest) { r.MountName = strings.Repeat("m", 65) }, ErrInvalidRequest},
 		{"empty_filesystem", func(r *MountRequest) { r.FileSystem = "" }, ErrInvalidRequest},
@@ -53,6 +54,16 @@ func TestValidateRequest(t *testing.T) {
 			}
 			if err.Code != tc.wantCode {
 				t.Errorf("Expected code %s, got %s", tc.wantCode, err.Code)
+			}
+		})
+	}
+
+	for _, mountName := range []string{"usb.v1", "usb._stage-4"} {
+		t.Run("valid_mount_name_"+mountName, func(t *testing.T) {
+			req := *validReq
+			req.MountName = mountName
+			if err := ValidateRequest(&req); err != nil {
+				t.Errorf("Expected mountName %q to pass, got: %v", mountName, err)
 			}
 		})
 	}
