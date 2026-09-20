@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-var mountNameRegex = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
+var mountNameRegex = regexp.MustCompile(`^[a-zA-Z0-9._-]{1,64}$`)
 
 func ValidateRequest(req *MountRequest) *ErrorCode {
 	if len(req.Version) == 0 || len(req.Version) > 16 {
@@ -31,6 +31,9 @@ func ValidateRequest(req *MountRequest) *ErrorCode {
 	}
 	if len(req.MountName) == 0 || len(req.MountName) > 64 {
 		return NewErrorCode(ErrInvalidRequest, "invalid mountName length")
+	}
+	if req.MountName == "." || req.MountName == ".." {
+		return NewErrorCode(ErrForbidden, "invalid mountName")
 	}
 	if !mountNameRegex.MatchString(req.MountName) {
 		return NewErrorCode(ErrForbidden, "invalid mountName")
