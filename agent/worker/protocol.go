@@ -1,5 +1,7 @@
 package worker
 
+import "fmt"
+
 type MountRequest struct {
 	Version    string `json:"version"`
 	RequestID  string `json:"requestId"`
@@ -39,3 +41,19 @@ const (
 	ErrInternalError   = "INTERNAL_ERROR"
 	ErrNotImplemented  = "NOT_IMPLEMENTED"
 )
+
+type ErrorCode struct {
+	Code    string
+	Message string
+}
+
+func (e *ErrorCode) Error() string {
+	return fmt.Sprintf("%s: %s", e.Code, e.Message)
+}
+
+func NewErrorCode(code, message string) *ErrorCode {
+	return &ErrorCode{
+		Code:    code,
+		Message: message,
+	}
+}

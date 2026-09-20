@@ -19,15 +19,41 @@ func TestValidateRequest(t *testing.T) {
 		t.Errorf("Expected valid request to pass, got: %v", err)
 	}
 
-	invalidPrefix := *validReq
-	invalidPrefix.Device = "/dev/sda1"
-	if err := ValidateRequest(&invalidPrefix); err == nil || !strings.Contains(err.Error(), ErrForbidden) {
-		t.Errorf("Expected invalid device prefix to fail with FORBIDDEN")
+	tests := []struct {
+		name     string
+		modify   func(*MountRequest)
+		wantCode string
+	}{
+		{"wrong_version", func(r *MountRequest) { r.Version = "v2" }, ErrInvalidRequest},
+		{"empty_version", func(r *MountRequest) { r.Version = "" }, ErrInvalidRequest},
+		{"oversized_version", func(r *MountRequest) { r.Version = strings.Repeat("v", 17) }, ErrInvalidRequest},
+		{"empty_request_id", func(r *MountRequest) { r.RequestID = "" }, ErrInvalidRequest},
+		{"oversized_request_id", func(r *MountRequest) { r.RequestID = strings.Repeat("r", 129) }, ErrInvalidRequest},
+		{"wrong_action", func(r *MountRequest) { r.Action = "umount" }, ErrInvalidRequest},
+		{"oversized_action", func(r *MountRequest) { r.Action = strings.Repeat("a", 33) }, ErrInvalidRequest},
+		{"empty_device", func(r *MountRequest) { r.Device = "" }, ErrInvalidRequest},
+		{"invalid_device_prefix", func(r *MountRequest) { r.Device = "/dev/sda1" }, ErrForbidden},
+		{"oversized_device", func(r *MountRequest) { r.Device = "/dev/disk/by-id/usb-" + strings.Repeat("d", 237) }, ErrInvalidRequest},
+		{"empty_mount_name", func(r *MountRequest) { r.MountName = "" }, ErrInvalidRequest},
+		{"invalid_mount_name_dots", func(r *MountRequest) { r.MountName = ".." }, ErrForbidden},
+		{"invalid_mount_name_slash", func(r *MountRequest) { r.MountName = "usb/1" }, ErrForbidden},
+		{"oversized_mount_name", func(r *MountRequest) { r.MountName = strings.Repeat("m", 65) }, ErrInvalidRequest},
+		{"empty_filesystem", func(r *MountRequest) { r.FileSystem = "" }, ErrInvalidRequest},
+		{"oversized_filesystem", func(r *MountRequest) { r.FileSystem = strings.Repeat("f", 17) }, ErrInvalidRequest},
+		{"unsupported_filesystem", func(r *MountRequest) { r.FileSystem = "xfs" }, ErrForbidden},
 	}
 
-	invalidName := *validReq
-	invalidName.MountName = "../etc"
-	if err := ValidateRequest(&invalidName); err == nil || !strings.Contains(err.Error(), ErrForbidden) {
-		t.Errorf("Expected invalid mountName to fail with FORBIDDEN")
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req := *validReq
+			tc.modify(&req)
+			err := ValidateRequest(&req)
+			if err == nil {
+				t.Fatalf("Expected error, got nil")
+			}
+			if err.Code != tc.wantCode {
+				t.Errorf("Expected code %s, got %s", tc.wantCode, err.Code)
+			}
+		})
 	}
 }

@@ -2,10 +2,10 @@ package main
 
 import (
 	"flag"
-	"fmt"
 	"log"
 	"net"
 	"os"
+	"strconv"
 
 	"github.com/SrikarSriramoju/nexOS/agent/worker"
 )
@@ -14,10 +14,27 @@ func main() {
 	allowedUser := flag.String("allowed-peer-user", "root", "Unix user allowed to connect")
 	flag.Parse()
 
+	listenPIDStr := os.Getenv("LISTEN_PID")
+	listenFDSStr := os.Getenv("LISTEN_FDS")
+
+	if listenPIDStr == "" || listenFDSStr == "" {
+		log.Fatalf("Missing LISTEN_PID or LISTEN_FDS. Must be run via systemd socket activation.")
+	}
+
+	listenPID, err := strconv.Atoi(listenPIDStr)
+	if err != nil || listenPID != os.Getpid() {
+		log.Fatalf("Invalid or mismatched LISTEN_PID: expected %d, got %s", os.Getpid(), listenPIDStr)
+	}
+
+	listenFDS, err := strconv.Atoi(listenFDSStr)
+	if err != nil || listenFDS != 1 {
+		log.Fatalf("Invalid LISTEN_FDS: expected 1, got %s", listenFDSStr)
+	}
+
 	// systemd passes the first socket as fd 3
 	f := os.NewFile(3, "systemd-socket")
 	if f == nil {
-		log.Fatalf("No socket file descriptor found at fd 3. Must be run via systemd socket activation.")
+		log.Fatalf("Failed to retrieve file descriptor 3")
 	}
 	defer f.Close()
 

@@ -12,19 +12,19 @@ func handleConnection(conn net.Conn, allowedUser string) {
 
 	conn.SetDeadline(time.Now().Add(5 * time.Second))
 
-	// Ensure it's a UnixConn
 	uConn, ok := conn.(*net.UnixConn)
 	if !ok {
 		sendError(conn, "req-unknown", ErrInternalError)
 		return
 	}
 
-	if err := AuthenticatePeer(uConn, allowedUser); err != nil {
-		sendError(conn, "req-unknown", ErrUnauthorized)
+	if errCode := AuthenticatePeer(uConn, allowedUser); errCode != nil {
+		sendError(conn, "req-unknown", errCode.Code)
 		return
 	}
 
-	decoder := json.NewDecoder(io.LimitReader(conn, 4096))
+	limitedReader := io.LimitReader(conn, 4096)
+	decoder := json.NewDecoder(limitedReader)
 	decoder.DisallowUnknownFields()
 
 	var req MountRequest
@@ -33,23 +33,20 @@ func handleConnection(conn net.Conn, allowedUser string) {
 		return
 	}
 
-	if err := ValidateRequest(&req); err != nil {
-		sendError(conn, req.RequestID, extractErrCode(err.Error()))
+	var dummy json.RawMessage
+	err := decoder.Decode(&dummy)
+	if err != io.EOF {
+		sendError(conn, req.RequestID, ErrInvalidRequest)
 		return
 	}
 
-	// Important: NO MOUNT EXECUTION IN THIS STAGE
-	sendError(conn, req.RequestID, ErrNotImplemented)
-}
-
-func extractErrCode(msg string) string {
-	// Crude extraction for this stage since errors are formatted as "CODE: message"
-	for _, code := range []string{ErrInvalidRequest, ErrForbidden, ErrUnauthorized} {
-		if len(msg) >= len(code) && msg[:len(code)] == code {
-			return code
-		}
+	if errCode := ValidateRequest(&req); errCode != nil {
+		sendError(conn, req.RequestID, errCode.Code)
+		return
 	}
-	return ErrInternalError
+
+	// NO MOUNT EXECUTION
+	sendError(conn, req.RequestID, ErrNotImplemented)
 }
 
 func sendError(conn net.Conn, reqID string, code string) {

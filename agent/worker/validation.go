@@ -1,35 +1,48 @@
 package worker
 
 import (
-	"fmt"
 	"regexp"
 	"strings"
 )
 
 var mountNameRegex = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 
-// ValidateRequest structurally validates the mount request without touching the OS.
-func ValidateRequest(req *MountRequest) error {
-	if req.Version != ProtocolVersion {
-		return fmt.Errorf("%s: unsupported version %s", ErrInvalidRequest, req.Version)
+func ValidateRequest(req *MountRequest) *ErrorCode {
+	if len(req.Version) == 0 || len(req.Version) > 16 {
+		return NewErrorCode(ErrInvalidRequest, "invalid version length")
 	}
-	if req.RequestID == "" || len(req.RequestID) > 128 {
-		return fmt.Errorf("%s: invalid requestId", ErrInvalidRequest)
+	if req.Version != ProtocolVersion {
+		return NewErrorCode(ErrInvalidRequest, "unsupported version")
+	}
+	if len(req.RequestID) == 0 || len(req.RequestID) > 128 {
+		return NewErrorCode(ErrInvalidRequest, "invalid requestId length")
+	}
+	if len(req.Action) == 0 || len(req.Action) > 32 {
+		return NewErrorCode(ErrInvalidRequest, "invalid action length")
 	}
 	if req.Action != ActionMount {
-		return fmt.Errorf("%s: unsupported action %s", ErrInvalidRequest, req.Action)
+		return NewErrorCode(ErrInvalidRequest, "unsupported action")
+	}
+	if len(req.Device) == 0 || len(req.Device) > 256 {
+		return NewErrorCode(ErrInvalidRequest, "invalid device length")
 	}
 	if !strings.HasPrefix(req.Device, "/dev/disk/by-id/usb-") {
-		return fmt.Errorf("%s: invalid device prefix", ErrForbidden)
+		return NewErrorCode(ErrForbidden, "invalid device prefix")
+	}
+	if len(req.MountName) == 0 || len(req.MountName) > 64 {
+		return NewErrorCode(ErrInvalidRequest, "invalid mountName length")
 	}
 	if !mountNameRegex.MatchString(req.MountName) {
-		return fmt.Errorf("%s: invalid mountName", ErrForbidden)
+		return NewErrorCode(ErrForbidden, "invalid mountName")
+	}
+	if len(req.FileSystem) == 0 || len(req.FileSystem) > 16 {
+		return NewErrorCode(ErrInvalidRequest, "invalid filesystem length")
 	}
 	switch req.FileSystem {
 	case "ext4", "vfat", "exfat", "ntfs3":
 		// Allowed
 	default:
-		return fmt.Errorf("%s: unsupported filesystem %s", ErrForbidden, req.FileSystem)
+		return NewErrorCode(ErrForbidden, "unsupported filesystem")
 	}
 
 	return nil

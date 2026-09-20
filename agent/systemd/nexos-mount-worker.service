@@ -21,7 +21,7 @@ RestrictAddressFamilies=AF_UNIX
 RestrictRealtime=yes
 RestrictSUIDSGID=yes
 LockPersonality=yes
-CapabilityBoundingSet=CAP_SYS_ADMIN CAP_DAC_OVERRIDE
+CapabilityBoundingSet=CAP_SYS_ADMIN
 
 # DO NOT set ProtectSystem=strict or PrivateMounts=yes
 # because the worker must execute in the host mount namespace.
