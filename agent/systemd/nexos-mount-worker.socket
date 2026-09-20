@@ -1,0 +1,12 @@
+[Unit]
+Description=NexOS Mount Worker Socket
+
+[Socket]
+ListenStream=/run/nexos-mount-worker.sock
+Accept=no
+SocketMode=0660
+SocketUser=root
+SocketGroup=root
+
+[Install]
+WantedBy=sockets.target
