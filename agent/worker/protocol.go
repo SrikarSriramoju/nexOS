@@ -11,11 +11,21 @@ type MountRequest struct {
 	FileSystem string `json:"filesystem"`
 }
 
+type MountData struct {
+	Device         string `json:"device"`
+	ResolvedDevice string `json:"resolvedDevice"`
+	FileSystem     string `json:"filesystem"`
+	MountPoint     string `json:"mountPoint"`
+	Mounted        bool   `json:"mounted"`
+	ReadOnly       bool   `json:"readOnly"`
+}
+
 type MountResponse struct {
-	Version   string  `json:"version"`
-	RequestID string  `json:"requestId"`
-	Status    string  `json:"status"`
-	Error     *string `json:"error"`
+	Version   string     `json:"version"`
+	RequestID string     `json:"requestId"`
+	Status    string     `json:"status"`
+	Error     *string    `json:"error"`
+	Data      *MountData `json:"data,omitempty"`
 }
 
 const (

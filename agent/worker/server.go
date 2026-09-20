@@ -45,8 +45,27 @@ func handleConnection(conn net.Conn, allowedUser string) {
 		return
 	}
 
-	// NO MOUNT EXECUTION
-	sendError(conn, req.RequestID, ErrNotImplemented)
+	result, errCode := PerformMount(req)
+	if errCode != nil {
+		sendError(conn, req.RequestID, errCode.Code)
+		return
+	}
+
+	resp := MountResponse{
+		Version:   ProtocolVersion,
+		RequestID: req.RequestID,
+		Status:    StatusSuccess,
+		Data: &MountData{
+			Device:         result.Device,
+			ResolvedDevice: result.ResolvedDevice,
+			FileSystem:     result.Filesystem,
+			MountPoint:     result.MountPoint,
+			Mounted:        result.Mounted,
+			ReadOnly:       result.ReadOnly,
+		},
+	}
+	enc := json.NewEncoder(conn)
+	_ = enc.Encode(resp)
 }
 
 func sendError(conn net.Conn, reqID string, code string) {
