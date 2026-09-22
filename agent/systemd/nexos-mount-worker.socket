@@ -6,7 +6,7 @@ ListenStream=/run/nexos-mount-worker.sock
 Accept=no
 SocketMode=0660
 SocketUser=root
-SocketGroup=root
+SocketGroup=nexos-agent-clients
 
 [Install]
 WantedBy=sockets.target
