@@ -259,3 +259,26 @@ The Stage 4 completion gate has passed for the standalone mount-worker scope:
 **Stage 4 is VERIFIED for the standalone read-only mount-worker implementation.**
 
 The next required integration step is to connect the worker to `nexos-agent) using the dedicated agent peer identity, without reintroducing host mount-namespace isolation.
+
+## Stage 4B — nexos-agent integration
+
+**Status:** IN PROGRESS
+
+The standalone mount worker remains VERIFIED. The next integration layer now routes the existing `mount` agent action through the fixed Unix socket `/run/nexos-mount-worker.sock` instead of executing `mount` inside `nexos-agent`.
+
+Integration boundary:
+
+```text
+Spring Boot → nexos-agent → nexos-mount-worker → /usr/bin/mount
+```
+
+Current implementation on this branch:
+- `nexos-agent` retains Admin-only authorization and high-level mount payload validation.
+- `nexos-agent` sends a bounded, fixed-schema mount request to the worker over AF_UNIX only.
+- `nexos-agent` does not execute `/usr/bin/mount` for this action anymore.
+- Worker response identity is checked against protocol version and request ID.
+- Worker failures are mapped to the agent's structured error codes.
+- Agent privileged audit remains around the complete mount operation.
+- Worker socket ownership is `root:nexos-agent-clients` with mode `0660`; worker-side SO_PEERCRED still requires the currently configured root peer identity.
+
+**Not yet verified:** local Go tests, VM end-to-end Spring Boot → agent → worker flow, and negative integration cases. Do not mark Stage 4B VERIFIED until those checks pass.
