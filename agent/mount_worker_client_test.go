@@ -1,0 +1,216 @@
+package main
+
+import (
+    "bufio"
+    "context"
+    "encoding/json"
+    "errors"
+    "net"
+    "reflect"
+    "testing"
+    "time"
+)
+
+func TestMountWorkerClientForwardsAndValidatesResponse(t *testing.T) {
+    server, clientConn := net.Pipe()
+    defer clientConn.Close()
+
+    client := &unixMountWorkerClient{
+        socketPath: mountWorkerSocketPath,
+        dial: func(context.Context, string, string) (net.Conn, error) {
+            return clientConn, nil
+        },
+    }
+
+    go func() {
+        defer server.Close()
+        var req mountWorkerRequest
+        if err := json.NewDecoder(bufio.NewReader(server)).Decode(&req); err != nil {
+            return
+        }
+        _ = json.NewEncoder(server).Encode(mountWorkerResponse{
+            Version: mountWorkerProtocolVersion,
+            RequestID: req.RequestID,
+            Status: mountWorkerStatusSuccess,
+            Data: &mountWorkerData{
+                Device: req.Device,
+                ResolvedDevice: "/dev/sda1",
+                FileSystem: req.FileSystem,
+                MountPoint: "/DATA/nexos-mounts/usb-test",
+                Mounted: true,
+                ReadOnly: true,
+            },
+        })
+    }()
+
+    request := mountWorkerRequest{
+        Version: mountWorkerProtocolVersion,
+        RequestID: "worker-client-test",
+        Action: mountWorkerActionMount,
+        Device: "/dev/disk/by-id/usb-Test-1",
+        MountName: "usb-test",
+        FileSystem: "vfat",
+    }
+
+    got, err := client.Mount(context.Background(), request)
+    if err != nil {
+        t.Fatal(err)
+    }
+    want := map[string]any{
+        "device": "/dev/disk/by-id/usb-Test-1",
+        "resolvedDevice": "/dev/sda1",
+        "mountPoint": "/DATA/nexos-mounts/usb-test",
+        "filesystem": "vfat",
+        "readOnly": true,
+        "mounted": true,
+    }
+    if !reflect.DeepEqual(got, want) {
+        t.Fatalf("data=%#v, want %#v", got, want)
+    }
+}
+
+func TestMountWorkerClientRejectsResponseIdentityMismatch(t *testing.T) {
+    server, clientConn := net.Pipe()
+    defer clientConn.Close()
+    client := &unixMountWorkerClient{
+        socketPath: mountWorkerSocketPath,
+        dial: func(context.Context, string, string) (net.Conn, error) { return clientConn, nil },
+    }
+
+    go func() {
+        defer server.Close()
+        var req mountWorkerRequest
+        _ = json.NewDecoder(bufio.NewReader(server)).Decode(&req)
+        _ = json.NewEncoder(server).Encode(mountWorkerResponse{
+            Version: mountWorkerProtocolVersion,
+            RequestID: "wrong-id",
+            Status: mountWorkerStatusSuccess,
+            Data: &mountWorkerData{Mounted: true, ReadOnly: true},
+        })
+    }()
+
+    _, err := client.Mount(context.Background(), mountWorkerRequest{
+        Version: mountWorkerProtocolVersion,
+        RequestID: "expected-id",
+        Action: mountWorkerActionMount,
+        Device: "/dev/disk/by-id/usb-Test-1",
+        MountName: "usb-test",
+        FileSystem: "vfat",
+    })
+    if err == nil {
+        t.Fatal("expected identity mismatch")
+    }
+    var actionErr *actionError
+    if !errors.As(err, &actionErr) || actionErr.code != errOperationFailed {
+        t.Fatalf("error=%v, want %s", err, errOperationFailed)
+    }
+}
+
+func TestMountWorkerClientMapsWorkerErrors(t *testing.T) {
+    tests := []struct {
+        name string
+        workerCode string
+        want string
+    }{
+        {"forbidden", "FORBIDDEN", errForbidden},
+        {"not-found", "NOT_FOUND", errNotFound},
+        {"timeout", "TIMEOUT", errTimeout},
+        {"unknown", "SOMETHING_ELSE", errOperationFailed},
+    }
+    for _, tt := range tests {
+        t.Run(tt.name, func(t *testing.T) {
+            server, clientConn := net.Pipe()
+            defer clientConn.Close()
+            client := &unixMountWorkerClient{
+                socketPath: mountWorkerSocketPath,
+                dial: func(context.Context, string, string) (net.Conn, error) { return clientConn, nil },
+            }
+            go func() {
+                defer server.Close()
+                var req mountWorkerRequest
+                _ = json.NewDecoder(bufio.NewReader(server)).Decode(&req)
+                code := tt.workerCode
+                _ = json.NewEncoder(server).Encode(mountWorkerResponse{
+                    Version: mountWorkerProtocolVersion,
+                    RequestID: req.RequestID,
+                    Status: "FAILURE",
+                    Error: &code,
+                })
+            }()
+            _, err := client.Mount(context.Background(), mountWorkerRequest{
+                Version: mountWorkerProtocolVersion,
+                RequestID: "error-test",
+                Action: mountWorkerActionMount,
+                Device: "/dev/disk/by-id/usb-Test-1",
+                MountName: "usb-test",
+                FileSystem: "vfat",
+            })
+            if err == nil {
+                t.Fatal("expected worker error")
+            }
+            var actionErr *actionError
+            if !errors.As(err, &actionErr) || actionErr.code != tt.want {
+                t.Fatalf("error=%v, want %s", err, tt.want)
+            }
+        })
+    }
+}
+
+func TestMountWorkerClientDialFailure(t *testing.T) {
+    client := &unixMountWorkerClient{
+        socketPath: mountWorkerSocketPath,
+        dial: func(context.Context, string, string) (net.Conn, error) {
+            return nil, errors.New("socket unavailable")
+        },
+    }
+    _, err := client.Mount(context.Background(), mountWorkerRequest{
+        Version: mountWorkerProtocolVersion,
+        RequestID: "dial-failure",
+        Action: mountWorkerActionMount,
+        Device: "/dev/disk/by-id/usb-Test-1",
+        MountName: "usb-test",
+        FileSystem: "vfat",
+    })
+    if err == nil {
+        t.Fatal("expected unavailable worker")
+    }
+    var actionErr *actionError
+    if !errors.As(err, &actionErr) || actionErr.code != errOperationFailed {
+        t.Fatalf("error=%v, want %s", err, errOperationFailed)
+    }
+}
+
+func TestMountWorkerClientFixedSocket(t *testing.T) {
+    if mountWorkerSocketPath != "/run/nexos-mount-worker.sock" {
+        t.Fatalf("socket path changed: %s", mountWorkerSocketPath)
+    }
+}
+
+func TestMountWorkerClientTimeout(t *testing.T) {
+    server, clientConn := net.Pipe()
+    defer server.Close()
+    defer clientConn.Close()
+
+    client := &unixMountWorkerClient{
+        socketPath: mountWorkerSocketPath,
+        dial: func(context.Context, string, string) (net.Conn, error) { return clientConn, nil },
+    }
+
+    ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+    defer cancel()
+    _, err := client.Mount(ctx, mountWorkerRequest{
+        Version: mountWorkerProtocolVersion,
+        RequestID: "timeout-test",
+        Action: mountWorkerActionMount,
+        Device: "/dev/disk/by-id/usb-Test-1",
+        MountName: "usb-test",
+        FileSystem: "vfat",
+    })
+    if err == nil {
+        t.Fatal("expected timeout")
+    }
+    var actionErr *actionError
+    if !errors.As(err, &actionErr) || actionErr.code != errTimeout {
+        t.Fatalf("error=%v, want %s", err, errTimeout)
+    }
+}
