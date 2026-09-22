@@ -4,7 +4,7 @@
 - **Host OS:** Ubuntu 22.04 LTS (Local testing)
 - **Container image:** `jrei/systemd-ubuntu:22.04` (Disposable systemd environment)
 - **Repository State at audit:** Branch `phase-5-stage-4-mount-worker`, audit commit `649c638f931a9379662d0bbf7d95fcd9005bc507`.
-- **Post-audit GitHub sync:** MountName tests and this report were updated directly on the branch after the audit; the resulting commits require a fresh local test run before merge.
+- **Current verification commit:** `fe0665b3215b2c370506ca7696aa36c9bd9420f6` (documentation update after native-host verification).
 
 ## Automated Tests
 - **go test result:** PASS. All tests in `agent/worker/...` and `agent/...` pass correctly.
@@ -23,11 +23,14 @@
 - **User:** `root` (Required for `/usr/bin/mount`)
 - **NoNewPrivileges:** `yes`
 - **RestrictNamespaces:** `yes`
-- **PrivateNetwork:** `yes`
+- **PrivateNetwork:** `no` (required to avoid implicit mount namespace isolation)
+- **PrivateMounts:** `no` (required for host-visible propagation)
 - **RestrictAddressFamilies:** `AF_UNIX`
 - **CapabilityBoundingSet:** `CAP_SYS_ADMIN`
-- **ProtectSystem=strict:** Removed to preserve host-visible mount propagation.
-- **PrivateMounts:** Removed to preserve host-visible mount propagation.
+- **ProtectSystem:** disabled for the standalone mount worker
+- **ProtectHome:** disabled for the standalone mount worker
+- **ProtectKernelModules/Tunables/ControlGroups:** disabled for the standalone mount worker
+- **No shell, TCP listener, `nsenter`, or `setns` is used by the worker.
 
 ## Disposable Systemd Test (jrei/systemd-ubuntu:22.04)
 - **worker socket active:** PASS.
@@ -45,11 +48,13 @@
 ## Physical USB Test
 - **Exact device:** `/dev/disk/by-id/usb-SRT_USB_AA45A2CAYOQ8QVKM-0:0-part1`
 - **Filesystem:** `vfat`
-- **Mount result:** BLOCKED. The physical test requires `sudo` privileges to install and activate the `nexos-mount-worker` socket/service on the native host. The test environment lacked passwordless `sudo` access.
-- **Host-visible mount verification:** BLOCKED. Cannot be validated from within a Docker container because Docker enforces its own isolated mount namespace.
-- **Read-only verification:** BLOCKED.
-- **Write-failure verification:** BLOCKED.
-- **Cleanup:** BLOCKED.
+- **Native host:** Development Dell G15 Ubuntu host
+- **Mount namespace:** PASS. Host and worker both reported `mnt:[4026531832]`.
+- **Mount result:** PASS. Worker returned `SUCCESS`, resolving the persistent path to `/dev/sda1` and reporting `readOnly:true`.
+- **Host-visible mount:** PASS. `findmnt /DATA/nexos-mounts/physical-usb-host-test` showed `/dev/sda1` with `vfat` and `ro` options.
+- **Read-only verification:** PASS. Host write attempt returned `Read-only file system`.
+- **Write-failure verification:** PASS. Test file did not exist after the failed write.
+- **Cleanup:** PASS. Host unmount and mount-directory removal succeeded; `/dev/sda1` was confirmed unmounted.
 
 ## Findings
 
@@ -58,12 +63,16 @@
 - `SO_PEERCRED` blocks unauthorized caller UIDs.
 - USB sysfs ancestry checking handles block-device partitions.
 - Unit and disposable systemd tests verify validation rejection and IPC behavior.
-- Forbidden patterns (TCP, shell execution, `nsenter`, `setns`, and `PrivateMounts`) are absent from the tested implementation.
+- Native host verification proves the worker and host share the mount namespace.
+- The physical USB mount is visible from the host and is read-only.
+- Host writes are rejected and no test file is created.
+- Cleanup succeeds.
+- Forbidden patterns (TCP, shell execution, `nsenter`, and `setns`) are absent from the implementation.
 
-### BLOCKED
-- The physical `findmnt` test demonstrating a host-visible mount could not be run locally because native host systemd deployment requires interactive `sudo` authentication.
+### Known limitation
+- The current standalone physical deployment uses `--allowed-peer-user=root` and a `root:root` socket for the hardware gate. Before Spring Boot integration, the worker must be wired to the dedicated `nexos-agent` peer identity and corresponding socket access boundary.
 
 ## Stage 4 Completion Assessment
-**Stage 4 is NOT VERIFIED.**
+**Stage 4 is VERIFIED for the standalone read-only mount-worker implementation.**
 
-The completion gate remains unsatisfied because the physical USB host-visible read-only mount and write-failure verification are blocked.
+The native-host physical USB gate passed, including host visibility, read-only enforcement, write-failure behavior, and cleanup. The next work is integration with `nexos-agent` using the dedicated peer identity without reintroducing mount-namespace isolation.
