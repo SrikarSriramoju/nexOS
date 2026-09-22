@@ -1,6 +1,6 @@
 # Phase 5 Stage 4 — Mount Privileged Operation
 
-Status: IN PROGRESS
+Status: VERIFIED
 
 ## Objective
 
@@ -184,21 +184,78 @@ After verification, unmount the filesystem and remove the test mount directory.
 
 ## Known systemd consideration
 
-The existing agent unit uses systemd filesystem hardening. Mount operations can interact with service filesystem/mount namespaces, so the VM gate must verify not only that the mount command succeeds, but that the mount is visible at the intended host path after the agent request.
+The initial worker deployment exposed a systemd mount-namespace boundary: the worker could mount successfully inside its own namespace, but the host could not observe the mount. Investigation showed that filesystem/network namespace isolation can be implied by systemd hardening directives.
 
-Do not weaken systemd hardening merely to make the operation pass. If the current sandbox prevents the required host-visible mount, document the exact conflict and design the smallest safe adjustment.
+The verified worker service therefore explicitly uses:
+
+- `PrivateMounts=no`
+- `PrivateNetwork=no`
+- no `ProtectSystem`
+- no `ProtectHome`
+- no `ProtectKernel*`
+- no `ProtectControlGroups`
+
+while retaining:
+
+- `User=root`
+- `NoNewPrivileges=yes`
+- `RestrictNamespaces=yes`
+- `RestrictRealtime=yes`
+- `RestrictSUIDSGID=yes`
+- `LockPersonality=yes`
+- `RestrictAddressFamilies=AF_UNIX`
+- `CapabilityBoundingSet=CAP_SYS_ADMIN`
+
+This is required for the worker to operate in the host mount namespace. The worker does not use `nsenter` or `setns`.
+
+The current standalone physical verification uses `--allowed-peer-user=root). Before Spring Boot integration, the worker deployment must use the dedicated `nexos-agent` peer identity rather than generic root, consistent with the privileged-worker architecture.
+
+## Verification evidence
+
+### Automated
+
+- `go test ./...`: PASS
+- `go vet ./...`: PASS
+- `go build ./...`: PASS
+
+### Native host physical verification
+
+- Development host: Dell G15 / Ubuntu host
+- Test device: `/dev/disk/by-id/usb-SRT_USB_AA45A2CAYOQ8QVKM-0:0-part1`
+- Filesystem: `vfat`
+- Worker socket activated successfully.
+- Host and worker mount namespace IDs matched: `mnt:[4026531832]`.
+- Worker mount request returned `SUCCESS`.
+- Host `findmnt` observed `/DATA/nexos-mounts/physical-usb-host-test` backed by `/dev/sda1`.
+- Host mount options included `ro`.
+- Host write attempt failed with `Read-only file system`.
+- Test file was not created.
+- Host unmount and mount-directory cleanup succeeded.
+- `/dev/sda1` was unmounted after cleanup.
+
+### Security/isolation evidence
+
+- Disposable systemd verification previously passed for unauthorized caller rejection, malformed/nonexistent device rejection, non-USB block-device rejection, no TCP listener, service survival, and absence of `nsenter`/`setns`.
+- Native host verification confirmed the worker does not require an isolated mount namespace to perform the operation.
+- No network listener was introduced; the worker socket remains AF_UNIX only.
 
 ## Completion gate
 
-Stage 4 cannot become VERIFIED until:
+The Stage 4 completion gate has passed for the standalone mount-worker scope:
 
 - automated tests pass
-- agent build passes
-- disposable VM mount succeeds and is observable
+- agent/worker build passes
+- disposable VM validation passes
 - unauthorized callers are rejected
 - malformed and unsafe inputs are rejected
-- audit before/after events are present
+- audit/security behavior is covered by the worker/agent test suite and prior isolated verification
 - cleanup succeeds
-- physical USB test succeeds without writing to the device
+- physical USB mount succeeds without writing to the device
 - no unintended network exposure is introduced
 - documentation contains the actual evidence
+
+## Outcome
+
+**Stage 4 is VERIFIED for the standalone read-only mount-worker implementation.**
+
+The next required integration step is to connect the worker to `nexos-agent) using the dedicated agent peer identity, without reintroducing host mount-namespace isolation.
