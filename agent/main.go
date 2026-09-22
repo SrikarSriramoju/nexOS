@@ -306,7 +306,7 @@ func auditTarget(request Request) string {
 		if err := json.Unmarshal(request.Payload, &payload); err != nil || !validMountName(payload.MountName) {
 			return ""
 		}
-		return mountTargetPath(payload.MountName)
+		return filepath.Join("/DATA/nexos-mounts", payload.MountName)
 	}
 	return ""
 }
