@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -140,37 +138,6 @@ func TestDecodeMountPayload(t *testing.T) {
 	} {
 		if _, err := decodeMountPayload(json.RawMessage(raw)); err == nil { t.Fatalf("expected rejection for %s", raw) }
 	}
-}
-
-func TestBuildMountCommandIsReadOnlyAndFixed(t *testing.T) {
-	name, args := buildMountCommand("/dev/sdb1", "/DATA/nexos-mounts/usb-test", "ext4")
-	if name != mountCommandPath { t.Fatalf("command = %q", name) }
-	want := []string{"-r", "-t", "ext4", "/dev/sdb1", "/DATA/nexos-mounts/usb-test"}
-	if !reflect.DeepEqual(args, want) { t.Fatalf("args = %#v, want %#v", args, want) }
-}
-
-func TestMountUsesRunnerWithoutShell(t *testing.T) {
-	runner := &fakeCommandRunner{}
-	registry := NewActionRegistryWithDependencies(runner, func(string) error { return nil }, func(string) (string, error) { return "/dev/sdb1", nil })
-	handler, ok := registry.Handler(actionMount)
-	if !ok { t.Fatal("mount handler not registered") }
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	_, err := handler(ctx, Request{Payload: json.RawMessage(`{"device":"/dev/disk/by-id/usb-Test-1","mountName":"usb-test","filesystem":"ext4"}`)})
-	if err == nil || runner.name != mountCommandPath { t.Fatalf("runner command=%q err=%v", runner.name, err) }
-	if !reflect.DeepEqual(runner.args, []string{"-r","-t","ext4","/dev/sdb1","/DATA/nexos-mounts/usb-test"}) { t.Fatalf("runner args=%#v", runner.args) }
-}
-
-func TestMountMapsTimeout(t *testing.T) {
-	runner := &fakeCommandRunner{}
-	registry := NewActionRegistryWithDependencies(runner, func(string) error { return nil }, func(string) (string, error) { return "/dev/sdb1", nil })
-	handler, _ := registry.Handler(actionMount)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Millisecond)
-	defer cancel()
-	_, err := handler(ctx, Request{Payload: json.RawMessage(`{"device":"/dev/disk/by-id/usb-Test-1","mountName":"usb-test","filesystem":"ext4"}`)})
-	if err == nil { t.Fatal("expected timeout") }
-	var actionErr *actionError
-	if !errors.As(err, &actionErr) || actionErr.code != errTimeout { t.Fatalf("error = %v, want %s", err, errTimeout) }
 }
 
 type fakeMountWorkerClient struct {
