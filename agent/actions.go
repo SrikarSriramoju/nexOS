@@ -6,11 +6,8 @@ import (
     "encoding/json"
     "fmt"
     "io"
-    "os"
     "os/exec"
-    "path/filepath"
     "strings"
-    "syscall"
     "unicode"
 )
 
@@ -18,23 +15,19 @@ type ActionHandler func(ctx context.Context, request Request) (map[string]any, e
 
 type ActionRegistry struct { handlers map[string]ActionHandler }
 
-type mountTargetPreparer func(path string) error
-
-type mountDeviceValidator func(string) (string, error)
-
 func NewActionRegistry() *ActionRegistry {
-    return NewActionRegistryWithDependencies(execCommandRunner{}, prepareMountTarget, validateUSBBlockDevice)
+    return NewActionRegistryWithDependencies(execCommandRunner{}, newMountWorkerClient())
 }
 
 func NewActionRegistryWithRunner(runner commandRunner) *ActionRegistry {
-    return NewActionRegistryWithDependencies(runner, prepareMountTarget, validateUSBBlockDevice)
+    return NewActionRegistryWithDependencies(runner, newMountWorkerClient())
 }
 
-func NewActionRegistryWithDependencies(runner commandRunner, prepare mountTargetPreparer, validateDevice mountDeviceValidator) *ActionRegistry {
+func NewActionRegistryWithDependencies(runner commandRunner, mountClient mountWorkerClient) *ActionRegistry {
     return &ActionRegistry{handlers: map[string]ActionHandler{
         actionPing: handlePing,
         actionServiceRestart: handleServiceRestart(runner),
-        actionMount: handleMount(runner, prepare, validateDevice),
+        actionMount: handleMount(mountClient),
     }}
 }
 
@@ -157,87 +150,20 @@ func validMountName(name string) bool {
     return true
 }
 
-func mountTargetPath(name string) string { return filepath.Join(mountRoot, name) }
-
-func prepareMountTarget(target string) error {
-    if err := ensureMountRoot(); err != nil { return err }
-    info, err := os.Lstat(target)
-    if os.IsNotExist(err) {
-        if err := os.Mkdir(target, 0750); err != nil { return fmt.Errorf("create mount target: %w", err) }
-        return nil
-    }
-    if err != nil { return fmt.Errorf("inspect mount target: %w", err) }
-    if info.Mode()&os.ModeSymlink != 0 { return fmt.Errorf("mount target must not be a symlink") }
-    if !info.IsDir() { return fmt.Errorf("mount target must be a directory") }
-    return fmt.Errorf("mount target already exists")
-}
-
-func ensureMountRoot() error {
-    info, err := os.Lstat(mountRoot)
-    if os.IsNotExist(err) {
-        if err := os.MkdirAll(mountRoot, 0750); err != nil { return fmt.Errorf("create mount root: %w", err) }
-        return nil
-    }
-    if err != nil { return fmt.Errorf("inspect mount root: %w", err) }
-    if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() { return fmt.Errorf("mount root is not a real directory") }
-    return nil
-}
-
-func validateUSBBlockDevice(device string) (string, error) {
-    resolved, err := filepath.EvalSymlinks(device)
-    if err != nil { return "", &actionError{code: errNotFound, message: "USB device path cannot be resolved"} }
-    info, err := os.Stat(resolved)
-    if err != nil { return "", &actionError{code: errNotFound, message: "USB block device cannot be inspected"} }
-    stat, ok := info.Sys().(*syscall.Stat_t)
-    if !ok || stat.Mode&syscall.S_IFMT != syscall.S_IFBLK {
-        return "", &actionError{code: errInvalidPayload, message: "device is not a block device"}
-    }
-    if !isUSBBlockDevice(resolved) {
-        return "", &actionError{code: errForbidden, message: "resolved device is not on a USB transport"}
-    }
-    return resolved, nil
-}
-
-var sysfsClassBlockPath = "/sys/class/block"
-
-func isUSBBlockDevice(resolved string) bool {
-    base := filepath.Base(resolved)
-    if base == "" { return false }
-    sysfsPath := filepath.Join(sysfsClassBlockPath, base)
-    canonical, err := filepath.EvalSymlinks(sysfsPath)
-    if err != nil { return false }
-
-    devicePath := filepath.Join(canonical, "device")
-    if _, err := os.Stat(devicePath); err != nil {
-        devicePath = filepath.Join(filepath.Dir(canonical), "device")
-    }
-
-    resolvedSysfs, err := filepath.EvalSymlinks(devicePath)
-    if err != nil { return false }
-    return strings.Contains(filepath.ToSlash(resolvedSysfs), "/usb")
-}
-
-func buildMountCommand(device, target, filesystem string) (string, []string) {
-    return mountCommandPath, []string{"-r", "-t", filesystem, device, target}
-}
-
-func handleMount(runner commandRunner, prepare mountTargetPreparer, validateDevice mountDeviceValidator) ActionHandler {
+func handleMount(client mountWorkerClient) ActionHandler {
     return func(ctx context.Context, request Request) (map[string]any, error) {
         payload, err := decodeMountPayload(request.Payload)
-        if err != nil { return nil, err }
-        resolved, err := validateDevice(payload.Device)
-        if err != nil { return nil, err }
-        target := mountTargetPath(payload.MountName)
-        if err := prepare(target); err != nil {
-            return nil, &actionError{code: errConflict, message: err.Error()}
+        if err != nil {
+            return nil, err
         }
-        command, args := buildMountCommand(resolved, target, payload.Filesystem)
-        if err := runner.Run(ctx, command, args...); err != nil {
-            _ = os.Remove(target)
-            if ctx.Err() != nil { return nil, &actionError{code: errTimeout, message: "mount timed out"} }
-            return nil, &actionError{code: errOperationFailed, message: "mount failed"}
-        }
-        return map[string]any{"device": payload.Device, "resolvedDevice": resolved, "mountPoint": target, "filesystem": payload.Filesystem, "readOnly": true, "mounted": true}, nil
+        return client.Mount(ctx, mountWorkerRequest{
+            Version: mountWorkerProtocolVersion,
+            RequestID: request.RequestID,
+            Action: mountWorkerActionMount,
+            Device: payload.Device,
+            MountName: payload.MountName,
+            FileSystem: payload.Filesystem,
+        })
     }
 }
 
