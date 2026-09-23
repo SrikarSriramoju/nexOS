@@ -2,7 +2,6 @@ package com.nexos.storage;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nexos.agent.AgentException;
-import com.nexos.agent.AgentOperationsService;
 import com.nexos.agent.AgentUnavailableException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -17,15 +16,15 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class StorageControllerTest {
     @Mock
-    AgentOperationsService agentOperations;
+    StorageService storageService;
 
     private final ObjectMapper mapper = new ObjectMapper();
 
     @Test
     void successfulMountReturnsAgentData() {
-        StorageController controller = new StorageController(agentOperations);
+        StorageController controller = new StorageController(storageService);
         var data = mapper.createObjectNode().put("mounted", true);
-        when(agentOperations.mount("/dev/disk/by-id/usb-test", "usb-test", "vfat")).thenReturn(data);
+        when(storageService.mount("/dev/disk/by-id/usb-test", "usb-test", "vfat")).thenReturn(data);
 
         var response = controller.mount(new StorageController.MountRequest(
                 "/dev/disk/by-id/usb-test", "usb-test", "vfat"));
