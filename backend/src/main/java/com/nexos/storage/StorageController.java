@@ -14,17 +14,17 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/storage")
 public class StorageController {
-    private final AgentOperationsService agentOperations;
+    private final StorageService storageService;
 
-    public StorageController(AgentOperationsService agentOperations) {
-        this.agentOperations = agentOperations;
+    public StorageController(StorageService storageService) {
+        this.storageService = storageService;
     }
 
     @PostMapping("/mount")
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<?> mount(@RequestBody MountRequest request) {
         try {
-            JsonNode data = agentOperations.mount(
+            JsonNode data = storageService.mount(
                     request.device(),
                     request.mountName(),
                     request.filesystem());
