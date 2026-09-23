@@ -58,6 +58,20 @@ public class AgentClient {
         return call("service.restart", userId, role, payload);
     }
 
+    public JsonNode mount(String userId, String role, String device, String mountName, String filesystem) {
+        if (userId == null || userId.isBlank()) {
+            throw new IllegalArgumentException("userId is required");
+        }
+        if (role == null || role.isBlank()) {
+            throw new IllegalArgumentException("role is required");
+        }
+        var payload = objectMapper.createObjectNode()
+                .put("device", device)
+                .put("mountName", mountName)
+                .put("filesystem", filesystem);
+        return call("mount", userId, role, payload);
+    }
+
     public JsonNode call(String action, String userId, String role, JsonNode payload) {
         if (action == null || action.isBlank() || action.length() > 128) {
             throw new IllegalArgumentException("invalid action");
