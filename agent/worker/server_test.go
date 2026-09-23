@@ -131,16 +131,22 @@ func TestHandleConnectionTimeout(t *testing.T) {
 		t.Fatalf("Failed to accept: %v", err)
 	}
 
-	done := make(chan bool)
+	start := time.Now()
+	done := make(chan bool, 1)
 	go func() {
 		handleConnection(serverConn, currentUser.Username)
 		done <- true
 	}()
 
-	// The connection should remain open until the worker's protocol deadline expires.
 	select {
 	case <-done:
-		t.Fatalf("Connection timed out too early")
-	case <-time.After(workerIOTimeout + time.Second):
+		elapsed := time.Since(start)
+		min := workerIOTimeout - 500*time.Millisecond
+		max := workerIOTimeout + 2*time.Second
+		if elapsed < min || elapsed > max {
+			t.Fatalf("handler returned after %v, want roughly %v", elapsed, workerIOTimeout)
+		}
+	case <-time.After(workerIOTimeout + 3*time.Second):
+		t.Fatalf("handler did not return after %v", workerIOTimeout)
 	}
 }
