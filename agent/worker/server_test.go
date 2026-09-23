@@ -137,6 +137,7 @@ func TestHandleConnectionTimeout(t *testing.T) {
 		done <- true
 	}()
 
+	// The connection should remain open until the worker's protocol deadline expires.
 	select {
 	case <-done:
 		t.Fatalf("Connection timed out too early")
