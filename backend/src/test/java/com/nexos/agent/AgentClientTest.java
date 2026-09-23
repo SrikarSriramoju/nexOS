@@ -42,6 +42,24 @@ class AgentClientTest {
     }
 
     @Test
+    void mountSendsExpectedAgentActionAndReturnsData() throws Exception {
+        Path socket = tempDir.resolve("mount.sock");
+        try (ServerSocketChannel server = openServer(socket)) {
+            ExecutorService executor = Executors.newSingleThreadExecutor();
+            try {
+                Future<?> future = executor.submit(() -> serveMount(server));
+                AgentClient client = new AgentClient(mapper, socket.toString(), 1000);
+                JsonNode data = client.mount("alice", "Admin",
+                        "/dev/disk/by-id/usb-test", "usb-test", "vfat");
+                assertTrue(data.path("mounted").asBoolean());
+                future.get(2, TimeUnit.SECONDS);
+            } finally {
+                executor.shutdownNow();
+            }
+        }
+    }
+
+    @Test
     void rejectsResponseRequestIdMismatch() throws Exception {
         Path socket = tempDir.resolve("mismatch.sock");
         try (ServerSocketChannel server = openServer(socket)) {
@@ -116,6 +134,25 @@ class AgentClientTest {
         ServerSocketChannel server = ServerSocketChannel.open(StandardProtocolFamily.UNIX);
         server.bind(UnixDomainSocketAddress.of(socket));
         return server;
+    }
+
+    private static void serveMount(ServerSocketChannel server) {
+        try (var client = server.accept();
+             InputStream input = Channels.newInputStream(client);
+             OutputStream output = Channels.newOutputStream(client)) {
+            String request = readRequest(input);
+            JsonNode node = new ObjectMapper().readTree(request);
+            assert "mount".equals(node.path("action").asText());
+            assert "Admin".equals(node.path("role").asText());
+            assert "/dev/disk/by-id/usb-test".equals(node.path("payload").path("device").asText());
+            assert "usb-test".equals(node.path("payload").path("mountName").asText());
+            assert "vfat".equals(node.path("payload").path("filesystem").asText());
+            writeResponse(output, "{\"version\":\"v1\",\"requestId\":\"" +
+                    node.path("requestId").asText() +
+                    "\",\"ok\":true,\"data\":{\"mounted\":true}}");
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
     }
 
     private static void servePing(ServerSocketChannel server) {
