@@ -142,11 +142,11 @@ class AgentClientTest {
              OutputStream output = Channels.newOutputStream(client)) {
             String request = readRequest(input);
             JsonNode node = new ObjectMapper().readTree(request);
-            assert "mount".equals(node.path("action").asText());
-            assert "Admin".equals(node.path("role").asText());
-            assert "/dev/disk/by-id/usb-test".equals(node.path("payload").path("device").asText());
-            assert "usb-test".equals(node.path("payload").path("mountName").asText());
-            assert "vfat".equals(node.path("payload").path("filesystem").asText());
+            assertEquals("mount", node.path("action").asText());
+            assertEquals("Admin", node.path("role").asText());
+            assertEquals("/dev/disk/by-id/usb-test", node.path("payload").path("device").asText());
+            assertEquals("usb-test", node.path("payload").path("mountName").asText());
+            assertEquals("vfat", node.path("payload").path("filesystem").asText());
             writeResponse(output, "{\"version\":\"v1\",\"requestId\":\"" +
                     node.path("requestId").asText() +
                     "\",\"ok\":true,\"data\":{\"mounted\":true}}");
