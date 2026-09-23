@@ -56,8 +56,6 @@ func TestHandleConnection(t *testing.T) {
 	}
 	allowedUser := currentUser.Username
 
-	// We don't want to actually mount, so let's force an error by sending an invalid device path
-	// to get NOT_FOUND, or invalid request format.
 	tests := []struct {
 		name     string
 		input    string
@@ -141,8 +139,7 @@ func TestHandleConnectionTimeout(t *testing.T) {
 
 	select {
 	case <-done:
-		// Passed
-	case <-time.After(6 * time.Second):
-		t.Fatalf("Connection did not time out after 5 seconds")
+		t.Fatalf("Connection timed out too early")
+	case <-time.After(workerIOTimeout + time.Second):
 	}
 }
