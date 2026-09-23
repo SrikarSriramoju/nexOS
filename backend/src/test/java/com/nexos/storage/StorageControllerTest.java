@@ -35,8 +35,8 @@ class StorageControllerTest {
 
     @Test
     void unavailableAgentReturnsBadGateway() {
-        StorageController controller = new StorageController(agentOperations);
-        when(agentOperations.mount("/dev/disk/by-id/usb-test", "usb-test", "vfat"))
+        StorageController controller = new StorageController(storageService);
+        when(storageService.mount("/dev/disk/by-id/usb-test", "usb-test", "vfat"))
                 .thenThrow(new AgentUnavailableException("nexos-agent is unavailable"));
 
         var response = controller.mount(new StorageController.MountRequest(
@@ -48,8 +48,8 @@ class StorageControllerTest {
 
     @Test
     void forbiddenMountReturnsForbidden() {
-        StorageController controller = new StorageController(agentOperations);
-        when(agentOperations.mount("/dev/disk/by-id/usb-test", "usb-test", "vfat"))
+        StorageController controller = new StorageController(storageService);
+        when(storageService.mount("/dev/disk/by-id/usb-test", "usb-test", "vfat"))
                 .thenThrow(new AgentException("agent error [FORBIDDEN]: mount is not allowed"));
 
         var response = controller.mount(new StorageController.MountRequest(
@@ -61,8 +61,8 @@ class StorageControllerTest {
 
     @Test
     void invalidMountRequestReturnsBadRequest() {
-        StorageController controller = new StorageController(agentOperations);
-        when(agentOperations.mount(eq("/dev/disk/by-id/usb-test"), eq("usb-test"), eq("vfat")))
+        StorageController controller = new StorageController(storageService);
+        when(storageService.mount(eq("/dev/disk/by-id/usb-test"), eq("usb-test"), eq("vfat")))
                 .thenThrow(new AgentException("agent error [INVALID_REQUEST]: invalid request"));
 
         var response = controller.mount(new StorageController.MountRequest(
