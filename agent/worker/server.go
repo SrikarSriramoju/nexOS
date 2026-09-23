@@ -7,10 +7,11 @@ import (
 	"time"
 )
 
+const workerIOTimeout = 20 * time.Second
+
 func handleConnection(conn net.Conn, allowedUser string) {
 	defer conn.Close()
-
-	conn.SetDeadline(time.Now().Add(5 * time.Second))
+	_ = conn.SetDeadline(time.Now().Add(workerIOTimeout))
 
 	uConn, ok := conn.(*net.UnixConn)
 	if !ok {
