@@ -55,6 +55,7 @@ jobs:
           rm -rf /tmp/dependency-check
           mkdir -p /tmp/dependency-check
           unzip -q /tmp/dependency-check.zip -d /tmp/dependency-check
+          chmod +x /tmp/dependency-check/dependency-check/bin/dependency-check.sh
           args=(
             "--scan" "."
             "--format" "SARIF"
@@ -65,7 +66,7 @@ jobs:
           if [ -n "${NVD_API_KEY:-}" ]; then
             args+=("--nvdApiKey" "${NVD_API_KEY}")
           fi
-          /tmp/dependency-check/dependency-check/bin/dependency-check.sh "${args[@]}"
+          env -u JAVA_HOME -u JAVA_HOME_25_X64 PATH="/opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/21.0.*/x64/bin:$PATH"             /tmp/dependency-check/dependency-check/bin/dependency-check.sh "${args[@]}"
 
       - name: Upload OWASP report
         if: always()
