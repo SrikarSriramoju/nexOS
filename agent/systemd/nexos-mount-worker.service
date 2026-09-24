@@ -7,7 +7,7 @@ After=nexos-mount-worker.socket
 Type=simple
 User=root
 Group=root
-ExecStart=/usr/local/bin/nexos-mount-worker --allowed-peer-user=root
+ExecStart=/usr/local/bin/nexos-mount-worker --allowed-peer-user=nexos-agent
 
 # Security Boundary
 #
