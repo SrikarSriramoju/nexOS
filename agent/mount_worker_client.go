@@ -13,7 +13,7 @@ type unixWriteCloser interface {
 	CloseWrite() error
 }
 
-const mountWorkerSocketPath = "/run/nexos-mount-worker.sock"
+const mountWorkerSocketPath = "/run/nexos-mount-proxy.sock"
 const mountWorkerIOTimeout = 20 * time.Second
 
 type mountWorkerRequest struct {
