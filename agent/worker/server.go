@@ -3,6 +3,7 @@ package worker
 import (
 	"encoding/json"
 	"io"
+	"log"
 	"net"
 	"time"
 )
@@ -66,7 +67,9 @@ func handleConnection(conn net.Conn, allowedUser string) {
 		},
 	}
 	enc := json.NewEncoder(conn)
-	_ = enc.Encode(resp)
+	if err := enc.Encode(resp); err != nil {
+		log.Printf("worker response write error request=%s: %v", req.RequestID, err)
+	}
 }
 
 func sendError(conn net.Conn, reqID string, code string) {
@@ -77,7 +80,9 @@ func sendError(conn net.Conn, reqID string, code string) {
 		Error:     &code,
 	}
 	enc := json.NewEncoder(conn)
-	_ = enc.Encode(resp)
+	if err := enc.Encode(resp); err != nil {
+		log.Printf("worker error response write error request=%s: %v", reqID, err)
+	}
 }
 
 func Serve(l net.Listener, allowedUser string) error {
