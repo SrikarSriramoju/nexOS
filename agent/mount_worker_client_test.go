@@ -265,9 +265,9 @@ func TestMountWorkerClientDialFailure(t *testing.T) {
     }
 }
 
-func TestMountWorkerClientFixedSocket(t *testing.T) {
-    if mountWorkerSocketPath != "/run/nexos-mount-worker.sock" {
-        t.Fatalf("socket path changed: %s", mountWorkerSocketPath)
+func TestMountWorkerClientFixedProxySocket(t *testing.T) {
+    if mountWorkerSocketPath != "/run/nexos-mount-proxy.sock" {
+        t.Fatalf("proxy socket path changed: %s", mountWorkerSocketPath)
     }
 }
 
