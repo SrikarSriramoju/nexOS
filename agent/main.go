@@ -247,7 +247,7 @@ func handleConnection(conn net.Conn, registry *ActionRegistry, audit *AuditLogge
 
 func contextForAction(action string) (context.Context, context.CancelFunc) {
 	if action == actionServiceRestart || action == actionMount {
-		return context.WithTimeout(context.Background(), 15*time.Second)
+		return context.WithTimeout(context.Background(), 20*time.Second)
 	}
 	return context.WithCancel(context.Background())
 }
