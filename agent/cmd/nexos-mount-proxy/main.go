@@ -129,8 +129,8 @@ func authenticateRootPeer(conn net.Conn) error {
 	return nil
 }
 
-func readSingleJSON(conn net.Conn) ([]byte, error) {
-	data, err := io.ReadAll(io.LimitReader(conn, protocolMaxBytes+1))
+func readSingleJSON(reader io.Reader) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(reader, protocolMaxBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("read request: %w", err)
 	}
