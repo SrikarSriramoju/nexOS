@@ -8,6 +8,11 @@ import (
 	"time"
 )
 
+type unixWriteCloser interface {
+	net.Conn
+	CloseWrite() error
+}
+
 const mountWorkerSocketPath = "/run/nexos-mount-worker.sock"
 const mountWorkerIOTimeout = 20 * time.Second
 
@@ -85,6 +90,14 @@ func (c *unixMountWorkerClient) Mount(ctx context.Context, request mountWorkerRe
 			return nil, &actionError{code: errTimeout, message: "mount worker request timed out"}
 		}
 		return nil, &actionError{code: errOperationFailed, message: "failed to send mount worker request"}
+	}
+
+	unixConn, ok := conn.(unixWriteCloser)
+	if !ok {
+		return nil, &actionError{code: errInternalError, message: "mount worker connection is not a Unix socket"}
+	}
+	if err := unixConn.CloseWrite(); err != nil {
+		return nil, &actionError{code: errOperationFailed, message: "failed to close mount worker request"}
 	}
 
 	var response mountWorkerResponse
