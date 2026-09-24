@@ -4,9 +4,9 @@ Description=NexOS Mount Worker Socket
 [Socket]
 ListenStream=/run/nexos-mount-worker.sock
 Accept=no
-SocketMode=0660
-SocketUser=root
-SocketGroup=nexos-agent-clients
+SocketMode=0600
+SocketUser=nexos-agent
+SocketGroup=nexos-agent
 
 [Install]
 WantedBy=sockets.target
