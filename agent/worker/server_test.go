@@ -103,6 +103,33 @@ func TestHandleConnection(t *testing.T) {
 	}
 }
 
+func TestHandleConnectionReceivesEOFWithoutWaitingForTimeout(t *testing.T) {
+	currentUser, _ := user.Current()
+	l, err := net.Listen("unix", "test_eof.sock")
+	if err != nil { t.Fatalf("Failed to listen: %v", err) }
+	defer l.Close()
+	defer os.Remove("test_eof.sock")
+	serverConnCh := make(chan net.Conn, 1)
+	go func() { conn, acceptErr := l.Accept(); if acceptErr == nil { serverConnCh <- conn } }()
+	clientConn, err := net.Dial("unix", "test_eof.sock")
+	if err != nil { t.Fatalf("Failed to dial: %v", err) }
+	defer clientConn.Close()
+	serverConn := <-serverConnCh
+	defer serverConn.Close()
+	start := time.Now()
+	done := make(chan struct{})
+	go func() { handleConnection(serverConn, currentUser.Username); close(done) }()
+	_, err = clientConn.Write([]byte(`{"version":"v1","requestId":"req-eof","action":"mount","device":"/dev/disk/by-id/usb-doesnotexist","mountName":"physical-usb","filesystem":"vfat"}` + "\n"))
+	if err != nil { t.Fatalf("write: %v", err) }
+	if err := clientConn.(*net.UnixConn).CloseWrite(); err != nil { t.Fatalf("CloseWrite: %v", err) }
+	select {
+	case <-done:
+		if elapsed := time.Since(start); elapsed >= workerIOTimeout { t.Fatalf("handler waited %v; expected immediate EOF processing", elapsed) }
+	case <-time.After(2 * time.Second):
+		t.Fatal("handler did not process EOF promptly")
+	}
+}
+
 func TestHandleConnectionTimeout(t *testing.T) {
 	currentUser, _ := user.Current()
 
