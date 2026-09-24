@@ -44,10 +44,9 @@ jobs:
           project: 'backend'
           path: 'backend'
           format: 'SARIF'
-          output: 'dependency-check-reports'
+          out: 'dependency-check-reports'
           args: >
             --scan backend
-            --data pom.xml
             --enableRetired
 
       - name: Upload OWASP report
