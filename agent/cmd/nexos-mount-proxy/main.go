@@ -140,15 +140,15 @@ func readSingleJSON(reader io.Reader) ([]byte, error) {
 
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
-	var raw json.RawMessage
-	if err := decoder.Decode(&raw); err != nil {
+	var object map[string]json.RawMessage
+	if err := decoder.Decode(&object); err != nil {
 		return nil, fmt.Errorf("invalid JSON request")
 	}
 	var extra any
 	if err := decoder.Decode(&extra); err != io.EOF {
 		return nil, fmt.Errorf("request must contain exactly one JSON object")
 	}
-	if len(bytes.TrimSpace(raw)) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+	if object == nil {
 		return nil, fmt.Errorf("request must be a JSON object")
 	}
 	return data, nil
