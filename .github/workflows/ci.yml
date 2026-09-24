@@ -38,6 +38,12 @@ jobs:
         working-directory: backend
         run: bash ./mvnw -B -ntp -DskipTests package
 
+      - name: Set up JDK 21 for OWASP Dependency Check
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
       - name: OWASP Dependency Check (Backend)
         working-directory: backend
         env:
@@ -59,8 +65,8 @@ jobs:
           if [ -n "${NVD_API_KEY:-}" ]; then
             args+=("--nvdApiKey" "${NVD_API_KEY}")
           fi
-          /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/25.0.4-1/x64/bin/java \
-            -jar /tmp/dependency-check/dependency-check/lib/dependency-check-core-*.jar "${args[@]}"
+          /tmp/dependency-check/dependency-check/bin/dependency-check.sh "${args[@]}"
+
       - name: Upload OWASP report
         if: always()
         uses: actions/upload-artifact@v4
