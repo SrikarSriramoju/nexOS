@@ -12,7 +12,11 @@ Spring Boot (nexos-backend, unprivileged)
         |
         | AF_UNIX /run/nexos-agent.sock
         v
-nexos-agent.service
+nexos-agent.service (root)
+        |
+        | AF_UNIX /run/nexos-mount-proxy.sock
+        v
+nexos-mount-proxy.service (nexos-agent)
         |
         | AF_UNIX /run/nexos-mount-worker.sock
         v
@@ -75,6 +79,8 @@ From the repository root:
 
 ```bash
 sudo install -o root -g root -m 0644 agent/systemd/nexos-agent.service /etc/systemd/system/nexos-agent.service
+sudo install -o root -g root -m 0644 agent/systemd/nexos-mount-proxy.service /etc/systemd/system/nexos-mount-proxy.service
+sudo install -o root -g root -m 0644 agent/systemd/nexos-mount-proxy.socket /etc/systemd/system/nexos-mount-proxy.socket
 sudo install -o root -g root -m 0644 agent/systemd/nexos-mount-worker.service /etc/systemd/system/nexos-mount-worker.service
 sudo install -o root -g root -m 0644 agent/systemd/nexos-mount-worker.socket /etc/systemd/system/nexos-mount-worker.socket
 sudo systemctl daemon-reload
@@ -84,6 +90,8 @@ Validate the units before starting them:
 
 ```bash
 sudo systemd-analyze verify /etc/systemd/system/nexos-agent.service
+sudo systemd-analyze verify /etc/systemd/system/nexos-mount-proxy.service
+sudo systemd-analyze verify /etc/systemd/system/nexos-mount-proxy.socket
 sudo systemd-analyze verify /etc/systemd/system/nexos-mount-worker.service
 sudo systemd-analyze verify /etc/systemd/system/nexos-mount-worker.socket
 ```
@@ -142,6 +150,10 @@ Start it only after the `nexos-agent` identity exists:
 
 ```bash
 sudo systemctl enable --now nexos-mount-worker.socket
+sudo systemctl enable --now nexos-mount-proxy.socket
+sudo systemctl enable --now nexos-mount-proxy.service
+sudo systemctl status nexos-mount-proxy.service --no-pager
+sudo systemctl status nexos-mount-proxy.socket --no-pager
 sudo systemctl status nexos-mount-worker.socket --no-pager
 sudo systemctl status nexos-mount-worker.service --no-pager
 ```
@@ -173,8 +185,9 @@ Before declaring Stage 4B verified, prove all of the following on the host:
    capability bounding set.
 3. The worker socket is AF_UNIX-only and has the expected
    `root:nexos-agent-clients` 0660 boundary.
-4. The worker accepts a mount request from the real `nexos-agent` process.
-5. A non-trusted caller is rejected by `SO_PEERCRED`.
+4. The root `nexos-agent` can reach only the root-owned proxy socket.
+5. The proxy runs as the dedicated `nexos-agent` identity and is the only worker peer.
+6. A non-trusted caller is rejected by `SO_PEERCRED`.
 6. A physical USB filesystem is mounted read-only and is visible in the host
    mount namespace.
 7. A host write attempt fails with a read-only filesystem error.
