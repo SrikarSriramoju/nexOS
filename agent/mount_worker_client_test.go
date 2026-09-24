@@ -103,35 +103,60 @@ func TestMountWorkerClientForwardsAndHalfClosesRequest(t *testing.T) {
 }
 
 func TestMountWorkerClientRejectsResponseIdentityMismatch(t *testing.T) {
-    server, clientConn := net.Pipe()
-    defer clientConn.Close()
+    socketPath := t.TempDir() + "/mount-worker.sock"
+    listener, err := net.Listen("unix", socketPath)
+    if err != nil {
+        t.Fatal(err)
+    }
+    defer listener.Close()
+
     client := &unixMountWorkerClient{
-        socketPath: mountWorkerSocketPath,
-        dial: func(context.Context, string, string) (net.Conn, error) { return clientConn, nil },
+        socketPath: socketPath,
+        dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+            var d net.Dialer
+            return d.DialContext(ctx, network, address)
+        },
     }
 
+    serverDone := make(chan error, 1)
     go func() {
+        server, acceptErr := listener.Accept()
+        if acceptErr != nil {
+            serverDone <- acceptErr
+            return
+        }
         defer server.Close()
+
         var req mountWorkerRequest
-        _ = json.NewDecoder(bufio.NewReader(server)).Decode(&req)
-        _ = json.NewEncoder(server).Encode(mountWorkerResponse{
-            Version: mountWorkerProtocolVersion,
+        if err := json.NewDecoder(bufio.NewReader(server)).Decode(&req); err != nil {
+            serverDone <- err
+            return
+        }
+        if err := json.NewEncoder(server).Encode(mountWorkerResponse{
+            Version:   mountWorkerProtocolVersion,
             RequestID: "wrong-id",
-            Status: mountWorkerStatusSuccess,
-            Data: &mountWorkerData{Mounted: true, ReadOnly: true},
-        })
+            Status:    mountWorkerStatusSuccess,
+            Data:      &mountWorkerData{Mounted: true, ReadOnly: true},
+        }); err != nil {
+            serverDone <- err
+            return
+        }
+        serverDone <- nil
     }()
 
-    _, err := client.Mount(context.Background(), mountWorkerRequest{
-        Version: mountWorkerProtocolVersion,
-        RequestID: "expected-id",
-        Action: mountWorkerActionMount,
-        Device: "/dev/disk/by-id/usb-Test-1",
-        MountName: "usb-test",
+    _, err = client.Mount(context.Background(), mountWorkerRequest{
+        Version:    mountWorkerProtocolVersion,
+        RequestID:  "expected-id",
+        Action:     mountWorkerActionMount,
+        Device:     "/dev/disk/by-id/usb-Test-1",
+        MountName:  "usb-test",
         FileSystem: "vfat",
     })
     if err == nil {
         t.Fatal("expected identity mismatch")
+    }
+    if serverErr := <-serverDone; serverErr != nil {
+        t.Fatal(serverErr)
     }
     var actionErr *actionError
     if !errors.As(err, &actionErr) || actionErr.code != errOperationFailed {
@@ -152,34 +177,61 @@ func TestMountWorkerClientMapsWorkerErrors(t *testing.T) {
     }
     for _, tt := range tests {
         t.Run(tt.name, func(t *testing.T) {
-            server, clientConn := net.Pipe()
-            defer clientConn.Close()
-            client := &unixMountWorkerClient{
-                socketPath: mountWorkerSocketPath,
-                dial: func(context.Context, string, string) (net.Conn, error) { return &testCloseWriteConn{Conn: clientConn}, nil },
+            socketPath := t.TempDir() + "/mount-worker.sock"
+            listener, err := net.Listen("unix", socketPath)
+            if err != nil {
+                t.Fatal(err)
             }
+            defer listener.Close()
+
+            client := &unixMountWorkerClient{
+                socketPath: socketPath,
+                dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+                    var d net.Dialer
+                    return d.DialContext(ctx, network, address)
+                },
+            }
+
+            serverDone := make(chan error, 1)
             go func() {
+                server, acceptErr := listener.Accept()
+                if acceptErr != nil {
+                    serverDone <- acceptErr
+                    return
+                }
                 defer server.Close()
+
                 var req mountWorkerRequest
-                _ = json.NewDecoder(bufio.NewReader(server)).Decode(&req)
+                if err := json.NewDecoder(bufio.NewReader(server)).Decode(&req); err != nil {
+                    serverDone <- err
+                    return
+                }
                 code := tt.workerCode
-                _ = json.NewEncoder(server).Encode(mountWorkerResponse{
-                    Version: mountWorkerProtocolVersion,
+                if err := json.NewEncoder(server).Encode(mountWorkerResponse{
+                    Version:   mountWorkerProtocolVersion,
                     RequestID: req.RequestID,
-                    Status: "FAILURE",
-                    Error: &code,
-                })
+                    Status:    "FAILURE",
+                    Error:     &code,
+                }); err != nil {
+                    serverDone <- err
+                    return
+                }
+                serverDone <- nil
             }()
-            _, err := client.Mount(context.Background(), mountWorkerRequest{
-                Version: mountWorkerProtocolVersion,
-                RequestID: "error-test",
-                Action: mountWorkerActionMount,
-                Device: "/dev/disk/by-id/usb-Test-1",
-                MountName: "usb-test",
+
+            _, err = client.Mount(context.Background(), mountWorkerRequest{
+                Version:    mountWorkerProtocolVersion,
+                RequestID:  "error-test",
+                Action:     mountWorkerActionMount,
+                Device:     "/dev/disk/by-id/usb-Test-1",
+                MountName:  "usb-test",
                 FileSystem: "vfat",
             })
             if err == nil {
                 t.Fatal("expected worker error")
+            }
+            if serverErr := <-serverDone; serverErr != nil {
+                t.Fatal(serverErr)
             }
             var actionErr *actionError
             if !errors.As(err, &actionErr) || actionErr.code != tt.want {
