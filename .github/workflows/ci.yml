@@ -39,15 +39,28 @@ jobs:
         run: bash ./mvnw -B -ntp -DskipTests package
 
       - name: OWASP Dependency Check (Backend)
-        uses: dependency-check/Dependency-Check_Action@main
-        with:
-          project: 'backend'
-          path: 'backend'
-          format: 'SARIF'
-          out: 'dependency-check-reports'
-          args: >
-            --scan backend
-            --enableRetired
+        working-directory: backend
+        env:
+          NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
+        run: |
+          mkdir -p dependency-check-reports
+          version="12.1.0"
+          curl -fsSL -o /tmp/dependency-check.zip "https://github.com/jeremylong/DependencyCheck/releases/download/v${version}/dependency-check-${version}-release.zip"
+          rm -rf /tmp/dependency-check
+          mkdir -p /tmp/dependency-check
+          unzip -q /tmp/dependency-check.zip -d /tmp/dependency-check
+          args=(
+            "--scan" "."
+            "--format" "SARIF"
+            "--out" "dependency-check-reports"
+            "--noupdate"
+            "--enableRetired"
+          )
+          if [ -n "${NVD_API_KEY:-}" ]; then
+            args+=("--nvdApiKey" "${NVD_API_KEY}")
+          fi
+          /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/25.0.4-1/x64/bin/java \
+            -jar /tmp/dependency-check/dependency-check/lib/dependency-check-core-*.jar "${args[@]}"
       - name: Upload OWASP report
         if: always()
         uses: actions/upload-artifact@v4
