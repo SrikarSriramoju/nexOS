@@ -15,7 +15,7 @@ import (
 
 const (
 	protocolMaxBytes = 4096
-	ioTimeout = 20 * time.Second
+	ioTimeout        = 20 * time.Second
 	workerSocketPath = "/run/nexos-mount-worker.sock"
 )
 
