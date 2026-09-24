@@ -40,6 +40,9 @@ jobs:
 
       - name: OWASP Dependency Check (Backend)
         uses: dependency-check/Dependency-Check_Action@main
+        env:
+          JAVA_HOME: ''
+          JAVA_HOME_25_X64: ''
         with:
           project: 'backend'
           path: 'backend'
