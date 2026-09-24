@@ -64,6 +64,7 @@ From `agent/`:
 ```bash
 go build -o nexos-agent .
 go build -o nexos-mount-worker ./cmd/nexos-mount-worker
+go build -o nexos-mount-proxy ./cmd/nexos-mount-proxy
 ```
 
 Install:
@@ -71,6 +72,7 @@ Install:
 ```bash
 sudo install -o root -g root -m 0755 nexos-agent /usr/local/bin/nexos-agent
 sudo install -o root -g root -m 0755 nexos-mount-worker /usr/local/bin/nexos-mount-worker
+sudo install -o root -g root -m 0755 nexos-mount-proxy /usr/local/bin/nexos-mount-proxy
 ```
 
 ## Install systemd units
@@ -84,6 +86,9 @@ sudo install -o root -g root -m 0644 agent/systemd/nexos-mount-proxy.socket /etc
 sudo install -o root -g root -m 0644 agent/systemd/nexos-mount-worker.service /etc/systemd/system/nexos-mount-worker.service
 sudo install -o root -g root -m 0644 agent/systemd/nexos-mount-worker.socket /etc/systemd/system/nexos-mount-worker.socket
 sudo systemctl daemon-reload
+sudo systemctl enable --now nexos-mount-worker.socket
+sudo systemctl enable --now nexos-mount-proxy.socket
+sudo systemctl enable --now nexos-mount-proxy.service
 ```
 
 Validate the units before starting them:
