@@ -142,12 +142,21 @@ RestrictAddressFamilies=AF_UNIX
 --allowed-peer-user=nexos-agent
 ```
 
-The socket boundary is:
+The agent-to-proxy socket is root-owned and mode 0600:
 
 ```text
 owner: root
-group: nexos-agent-clients
-mode: 0660
+group: root
+mode: 0600
+path: /run/nexos-mount-proxy.sock
+```
+
+The worker socket is owned by the dedicated proxy identity and mode 0600:
+
+```text
+owner: nexos-agent
+group: nexos-agent
+mode: 0600
 path: /run/nexos-mount-worker.sock
 ```
 
@@ -189,14 +198,14 @@ Before declaring Stage 4B verified, prove all of the following on the host:
 2. `nexos-mount-worker.service` runs as root with only `CAP_SYS_ADMIN` in its
    capability bounding set.
 3. The worker socket is AF_UNIX-only and has the expected
-   `root:nexos-agent-clients` 0660 boundary.
+   `nexos-agent:nexos-agent` 0600 boundary.
 4. The root `nexos-agent` can reach only the root-owned proxy socket.
 5. The proxy runs as the dedicated `nexos-agent` identity and is the only worker peer.
 6. A non-trusted caller is rejected by `SO_PEERCRED`.
-6. A physical USB filesystem is mounted read-only and is visible in the host
+7. A physical USB filesystem is mounted read-only and is visible in the host
    mount namespace.
-7. A host write attempt fails with a read-only filesystem error.
-8. The mount is cleanly removed and the target directory is cleaned up.
+8. A host write attempt fails with a read-only filesystem error.
+9. The mount is cleanly removed and the target directory is cleaned up.
 
 The standalone worker implementation was previously verified with a temporary
 root peer configuration. That is historical evidence only; it is not the final
