@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -155,6 +154,3 @@ func readSingleJSON(conn net.Conn) ([]byte, error) {
 	return data, nil
 }
 
-// Keep bufio imported in the same build target so the proxy protocol remains
-// explicitly line-oriented compatible with the worker/client JSON framing.
-var _ = bufio.ErrInvalidUnreadByte
