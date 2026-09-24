@@ -11,6 +11,10 @@ import (
     "time"
 )
 
+type testCloseWriteConn struct { net.Conn }
+
+func (c *testCloseWriteConn) CloseWrite() error { return nil }
+
 func TestMountWorkerClientForwardsAndValidatesResponse(t *testing.T) {
     server, clientConn := net.Pipe()
     defer clientConn.Close()
@@ -18,7 +22,7 @@ func TestMountWorkerClientForwardsAndValidatesResponse(t *testing.T) {
     client := &unixMountWorkerClient{
         socketPath: mountWorkerSocketPath,
         dial: func(context.Context, string, string) (net.Conn, error) {
-            return clientConn, nil
+            return &testCloseWriteConn{Conn: clientConn}, nil
         },
     }
 
@@ -74,7 +78,7 @@ func TestMountWorkerClientRejectsResponseIdentityMismatch(t *testing.T) {
     defer clientConn.Close()
     client := &unixMountWorkerClient{
         socketPath: mountWorkerSocketPath,
-        dial: func(context.Context, string, string) (net.Conn, error) { return clientConn, nil },
+        dial: func(context.Context, string, string) (net.Conn, error) { return &testCloseWriteConn{Conn: clientConn}, nil },
     }
 
     go func() {
@@ -123,7 +127,7 @@ func TestMountWorkerClientMapsWorkerErrors(t *testing.T) {
             defer clientConn.Close()
             client := &unixMountWorkerClient{
                 socketPath: mountWorkerSocketPath,
-                dial: func(context.Context, string, string) (net.Conn, error) { return clientConn, nil },
+                dial: func(context.Context, string, string) (net.Conn, error) { return &testCloseWriteConn{Conn: clientConn}, nil },
             }
             go func() {
                 defer server.Close()
@@ -193,7 +197,7 @@ func TestMountWorkerClientTimeout(t *testing.T) {
 
     client := &unixMountWorkerClient{
         socketPath: mountWorkerSocketPath,
-        dial: func(context.Context, string, string) (net.Conn, error) { return clientConn, nil },
+        dial: func(context.Context, string, string) (net.Conn, error) { return &testCloseWriteConn{Conn: clientConn}, nil },
     }
 
     ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
