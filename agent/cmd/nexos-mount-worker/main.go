@@ -11,7 +11,7 @@ import (
 )
 
 func main() {
-	allowedUser := flag.String("allowed-peer-user", "root", "Unix user allowed to connect")
+	allowedUser := flag.String("allowed-peer-user", "nexos-agent", "Unix user allowed to connect")
 	flag.Parse()
 
 	listenPIDStr := os.Getenv("LISTEN_PID")
