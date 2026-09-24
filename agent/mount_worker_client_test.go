@@ -12,6 +12,10 @@ import (
     "time"
 )
 
+type testCloseWriteConn struct { net.Conn }
+
+func (c *testCloseWriteConn) CloseWrite() error { return nil }
+
 func TestMountWorkerClientForwardsAndHalfClosesRequest(t *testing.T) {
     socketPath := t.TempDir() + "/mount-worker.sock"
     listener, err := net.Listen("unix", socketPath)
