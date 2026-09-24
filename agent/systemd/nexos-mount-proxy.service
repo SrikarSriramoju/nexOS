@@ -1,0 +1,27 @@
+[Unit]
+Description=NexOS Mount Worker Peer Proxy
+Requires=nexos-mount-proxy.socket
+After=nexos-mount-proxy.socket nexos-mount-worker.socket
+
+[Service]
+Type=simple
+User=nexos-agent
+Group=nexos-agent
+SupplementaryGroups=nexos-agent-clients
+ExecStart=/usr/local/bin/nexos-mount-proxy
+Restart=on-failure
+RestartSec=2s
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
