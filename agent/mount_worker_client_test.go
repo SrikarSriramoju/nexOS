@@ -5,34 +5,52 @@ import (
     "context"
     "encoding/json"
     "errors"
+    "io"
     "net"
     "reflect"
     "testing"
     "time"
 )
 
-type testCloseWriteConn struct { net.Conn }
-
-func (c *testCloseWriteConn) CloseWrite() error { return nil }
-
-func TestMountWorkerClientForwardsAndValidatesResponse(t *testing.T) {
-    server, clientConn := net.Pipe()
-    defer clientConn.Close()
+func TestMountWorkerClientForwardsAndHalfClosesRequest(t *testing.T) {
+    socketPath := t.TempDir() + "/mount-worker.sock"
+    listener, err := net.Listen("unix", socketPath)
+    if err != nil {
+        t.Fatal(err)
+    }
+    defer listener.Close()
 
     client := &unixMountWorkerClient{
-        socketPath: mountWorkerSocketPath,
-        dial: func(context.Context, string, string) (net.Conn, error) {
-            return &testCloseWriteConn{Conn: clientConn}, nil
+        socketPath: socketPath,
+        dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+            var d net.Dialer
+            return d.DialContext(ctx, network, address)
         },
     }
 
+    serverDone := make(chan error, 1)
     go func() {
-        defer server.Close()
-        var req mountWorkerRequest
-        if err := json.NewDecoder(bufio.NewReader(server)).Decode(&req); err != nil {
+        server, acceptErr := listener.Accept()
+        if acceptErr != nil {
+            serverDone <- acceptErr
             return
         }
-        _ = json.NewEncoder(server).Encode(mountWorkerResponse{
+        defer server.Close()
+
+        decoder := json.NewDecoder(bufio.NewReader(server))
+        var req mountWorkerRequest
+        if err := decoder.Decode(&req); err != nil {
+            serverDone <- err
+            return
+        }
+
+        var extra json.RawMessage
+        if err := decoder.Decode(&extra); err != io.EOF {
+            serverDone <- errors.New("request stream was not half-closed after exactly one JSON object")
+            return
+        }
+
+        if err := json.NewEncoder(server).Encode(mountWorkerResponse{
             Version: mountWorkerProtocolVersion,
             RequestID: req.RequestID,
             Status: mountWorkerStatusSuccess,
@@ -44,7 +62,11 @@ func TestMountWorkerClientForwardsAndValidatesResponse(t *testing.T) {
                 Mounted: true,
                 ReadOnly: true,
             },
-        })
+        }); err != nil {
+            serverDone <- err
+            return
+        }
+        serverDone <- nil
     }()
 
     request := mountWorkerRequest{
@@ -68,6 +90,9 @@ func TestMountWorkerClientForwardsAndValidatesResponse(t *testing.T) {
         "readOnly": true,
         "mounted": true,
     }
+    if err := <-serverDone; err != nil {
+        t.Fatal(err)
+    }
     if !reflect.DeepEqual(got, want) {
         t.Fatalf("data=%#v, want %#v", got, want)
     }
@@ -78,7 +103,7 @@ func TestMountWorkerClientRejectsResponseIdentityMismatch(t *testing.T) {
     defer clientConn.Close()
     client := &unixMountWorkerClient{
         socketPath: mountWorkerSocketPath,
-        dial: func(context.Context, string, string) (net.Conn, error) { return &testCloseWriteConn{Conn: clientConn}, nil },
+        dial: func(context.Context, string, string) (net.Conn, error) { return clientConn, nil },
     }
 
     go func() {
