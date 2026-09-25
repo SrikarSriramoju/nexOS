@@ -25,8 +25,8 @@ Implemented in this stage:
 - bounded command timeout
 - audit before/after events including target resource
 - unit tests
-- disposable VM verification before physical hardware testing
-- optional physical USB verification as the final stage gate
+- disposable systemd verification
+- integrated physical USB verification through the REST API
 
 ## Explicitly out of scope
 
@@ -43,15 +43,24 @@ Implemented in this stage:
 - filesystem formatting
 - automatic filesystem detection
 - unmount action
-- backend HTTP integration
+- generic privileged command execution
 
 ## Request payload
 
+The agent mount action uses a nested payload:
+
 ```json
 {
-  "device": "/dev/disk/by-id/usb-...",
-  "mountName": "usb-test",
-  "filesystem": "ext4"
+  "version": "v1",
+  "requestId": "...",
+  "userId": "stage4b-test",
+  "role": "Admin",
+  "action": "mount",
+  "payload": {
+    "device": "/dev/disk/by-id/usb-...",
+    "mountName": "usb-test",
+    "filesystem": "vfat"
+  }
 }
 ```
 
@@ -73,9 +82,7 @@ Only paths beginning with:
 
 are accepted.
 
-The resolved path must identify a Linux block device.
-
-This is deliberately a USB-only Stage 4 testing boundary. A later storage stage may define a broader production device-selection model.
+The resolved path must identify a Linux block device and must have USB sysfs ancestry.
 
 ## Filesystem policy
 
@@ -90,24 +97,50 @@ The requested filesystem must exactly match one of these values.
 
 ## Mount policy
 
-The agent invokes only:
+The worker invokes only:
 
 ```
-/usr/bin/mount -r -t <filesystem> <device> <target>
+/usr/bin/mount -r -t <filesystem> <resolved-device> <target>
 ```
 
 No user-supplied mount options are accepted.
 
-Read-only mode is mandatory for this first implementation so the first physical-device test cannot write to the USB filesystem through NexOS.
+Read-only mode is mandatory for this implementation. The mount command is invoked directly with an argument array; no shell is used.
 
-The mount command is invoked directly with an argument array; no shell is used.
+After mounting, the worker verifies that the target is mounted and that the mount is read-only.
+
+## Architecture
+
+The verified Stage 4B path is:
+
+```
+Spring Boot (nexos-backend, unprivileged)
+    |
+    | AF_UNIX /run/nexos-agent.sock
+    v
+nexos-agent.service (root)
+    |
+    | AF_UNIX /run/nexos-mount-proxy.sock
+    v
+nexos-mount-proxy.service (nexos-agent)
+    |
+    | AF_UNIX /run/nexos-mount-worker.sock
+    v
+nexos-mount-worker.service (root + CAP_SYS_ADMIN)
+    |
+    v
+/usr/bin/mount
+```
+
+The worker trusts only the dedicated `nexos-agent` peer identity. The proxy separately authenticates its caller as root. The backend is restricted at the agent boundary by its OS UID.
 
 ## Authorization
 
-- valid authenticated identity required
-- `Admin` required
+- valid authenticated application identity required
+- `Admin` required for the mount action
 - `Operator` and `Viewer` rejected
-- trusted OS peer UID must match `--allowed-peer-user`
+- trusted OS peer UID must match configured `nexos-backend`
+- worker peer UID must match the configured `nexos-agent`
 - unknown or malformed action context fails closed
 
 ## Path security
@@ -119,17 +152,26 @@ The mount command is invoked directly with an argument array; no shell is used.
 - must not be `.` or `..`
 - cannot contain `/`
 
-The agent derives the complete target path.
+The agent/worker derives the complete target path under the fixed mount root `/DATA/nexos-mounts`.
 
-The mount root is fixed at `/DATA/nexos-mounts`.
+Existing mount targets and symlinked targets are rejected.
 
-The agent rejects an existing mount target and rejects symlinked mount directories.
+## IPC security
+
+- AF_UNIX only
+- systemd socket activation
+- bounded request and response sizes
+- one JSON request per connection
+- trailing JSON objects rejected
+- `SO_PEERCRED` validation at each privileged IPC boundary
+- request ID and protocol version validated on worker responses
+- no TCP listener
 
 ## Audit
 
 The agent records before/after events for the privileged mutation.
 
-The audit event records:
+Each event records:
 
 - request ID
 - authenticated user ID
@@ -145,70 +187,9 @@ Raw payloads are not logged.
 
 ## Timeout
 
-The fixed `mount` subprocess receives a bounded execution context.
+The mount subprocess and IPC path use bounded execution/read/write timeouts.
 
-Timeout returns `TIMEOUT`.
-
-Other command failures return `OPERATION_FAILED`.
-
-## Verification sequence
-
-1. Go unit tests.
-2. Build the agent.
-3. Disposable systemd VM with a harmless test block device/filesystem.
-4. Verify authorization failures.
-5. Verify malformed/path/device/filesystem rejection.
-6. Verify successful read-only mount.
-7. Verify audit events.
-8. Verify no TCP listener.
-9. Verify cleanup/unmount.
-10. Only after VM success, test with a real physical USB drive.
-
-## Physical USB safety gate
-
-The USB drive must be considered disposable test media.
-
-Before testing:
-
-- confirm the device path and partition manually
-- confirm the filesystem type manually
-- confirm the device is not the system disk
-- ensure no important data is stored on it
-- do not format it as part of this stage
-- stop any desktop automount for the test device or explicitly unmount it first
-- use a dedicated mount name such as `usb-stage4-test`
-
-The initial NexOS operation is read-only, so the intended test should not modify filesystem contents.
-
-After verification, unmount the filesystem and remove the test mount directory.
-
-## Known systemd consideration
-
-The initial worker deployment exposed a systemd mount-namespace boundary: the worker could mount successfully inside its own namespace, but the host could not observe the mount. Investigation showed that filesystem/network namespace isolation can be implied by systemd hardening directives.
-
-The verified worker service therefore explicitly uses:
-
-- `PrivateMounts=no`
-- `PrivateNetwork=no`
-- no `ProtectSystem`
-- no `ProtectHome`
-- no `ProtectKernel*`
-- no `ProtectControlGroups`
-
-while retaining:
-
-- `User=root`
-- `NoNewPrivileges=yes`
-- `RestrictNamespaces=yes`
-- `RestrictRealtime=yes`
-- `RestrictSUIDSGID=yes`
-- `LockPersonality=yes`
-- `RestrictAddressFamilies=AF_UNIX`
-- `CapabilityBoundingSet=CAP_SYS_ADMIN`
-
-This is required for the worker to operate in the host mount namespace. The worker does not use `nsenter` or `setns`.
-
-The current standalone physical verification uses `--allowed-peer-user=root). Before Spring Boot integration, the worker deployment must use the dedicated `nexos-agent` peer identity rather than generic root, consistent with the privileged-worker architecture.
+Timeouts map to `TIMEOUT`; other mount-command failures map to `OPERATION_FAILED`.
 
 ## Verification evidence
 
@@ -217,68 +198,129 @@ The current standalone physical verification uses `--allowed-peer-user=root). Be
 - `go test ./...`: PASS
 - `go vet ./...`: PASS
 - `go build ./...`: PASS
+- `systemd-analyze verify` for the installed Stage 4 services/socket units: PASS
 
-### Native host physical verification
+### Integrated negative E2E
 
-- Development host: Dell G15 / Ubuntu host
-- Test device: `/dev/disk/by-id/usb-SRT_USB_AA45A2CAYOQ8QVKM-0:0-part1`
-- Filesystem: `vfat`
-- Worker socket activated successfully.
-- Host and worker mount namespace IDs matched: `mnt:[4026531832]`.
-- Worker mount request returned `SUCCESS`.
-- Host `findmnt` observed `/DATA/nexos-mounts/physical-usb-host-test` backed by `/dev/sda1`.
-- Host mount options included `ro`.
-- Host write attempt failed with `Read-only file system`.
-- Test file was not created.
-- Host unmount and mount-directory cleanup succeeded.
-- `/dev/sda1` was unmounted after cleanup.
+Requesting a nonexistent USB persistent path through `nexos-backend → nexos-agent → nexos-mount-proxy → nexos-mount-worker` returned `NOT_FOUND`.
 
-### Security/isolation evidence
+Audit evidence for request `stage4b-negative-e2e-4` recorded:
 
-- Disposable systemd verification previously passed for unauthorized caller rejection, malformed/nonexistent device rejection, non-USB block-device rejection, no TCP listener, service survival, and absence of `nsenter`/`setns`.
-- Native host verification confirmed the worker does not require an isolated mount namespace to perform the operation.
-- No network listener was introduced; the worker socket remains AF_UNIX only.
+- `phase=before`, `outcome=accepted`
+- `phase=after`, `outcome=failed`, `errorCode=NOT_FOUND`
+
+This verifies that failure handling crosses the complete integrated privilege boundary.
+
+### Integrated physical USB REST API E2E
+
+Test device:
+
+```
+/dev/disk/by-id/usb-SRT_USB_AA45A2CAYOQ8QVKM-0:0-part1
+```
+
+Resolved physical partition:
+
+```
+/dev/sda1
+```
+
+Filesystem:
+
+```
+vfat
+```
+
+The authenticated Spring Boot REST request:
+
+```
+POST /api/storage/mount
+```
+
+returned HTTP `200`.
+
+Mount target:
+
+```
+/DATA/nexos-mounts/stage4b-api-e2e
+```
+
+Host verification with `findmnt` showed:
+
+- source: `/dev/sda1`
+- filesystem: `vfat`
+- mount option: `ro`
+- target: `/DATA/nexos-mounts/stage4b-api-e2e`
+
+Audit evidence for request `b06fc3a2-c47d-4e71-987f-6411eb8f1759` recorded:
+
+- timestamp: `2026-09-25T17:22:30Z`
+- `userId=admin`
+- `role=Admin`
+- `peerUid=994` (`nexos-backend`)
+- `phase=before`, `outcome=accepted`
+- `phase=after`, `outcome=success`
+
+Cleanup then passed:
+
+- `umount` succeeded
+- mount directory removal succeeded
+- `findmnt /DATA/nexos-mounts/stage4b-api-e2e` returned no mount
+- `lsblk` showed `/dev/sda1` with no mountpoint
+
+This is the current authoritative physical Stage 4B evidence. Earlier standalone physical evidence remains historical and is not used as proof of the integrated path.
+
+## Systemd security boundary
+
+The worker remains:
+
+- `User=root`
+- `NoNewPrivileges=yes`
+- `CapabilityBoundingSet=CAP_SYS_ADMIN`
+- `RestrictNamespaces=yes`
+- `RestrictRealtime=yes`
+- `RestrictSUIDSGID=yes`
+- `LockPersonality=yes`
+- `RestrictAddressFamilies=AF_UNIX`
+- `PrivateMounts=no`
+- `PrivateNetwork=no`
+
+The worker does not use `nsenter` or `setns`.
+
+The proxy runs as the dedicated `nexos-agent` identity and has access to the worker socket. The worker socket is not exposed to arbitrary callers; worker-side `SO_PEERCRED` enforcement requires `nexos-agent`.
 
 ## Completion gate
 
-The Stage 4 completion gate has passed for the standalone mount-worker scope:
+The Stage 4B completion gate has passed:
 
-- automated tests pass
-- agent/worker build passes
-- disposable VM validation passes
-- unauthorized callers are rejected
-- malformed and unsafe inputs are rejected
-- audit/security behavior is covered by the worker/agent test suite and prior isolated verification
+- automated Go tests pass
+- static/build verification passes
+- systemd unit verification passes
+- authorization is enforced
+- unsafe and malformed inputs are rejected
+- negative integrated E2E returns the expected structured failure
+- authenticated REST API integration succeeds
+- physical USB mount succeeds
+- host observes the mount
+- mount is read-only
+- audit before/after records are present
 - cleanup succeeds
-- physical USB mount succeeds without writing to the device
-- no unintended network exposure is introduced
-- documentation contains the actual evidence
+- no unintended TCP exposure is introduced
+- the worker retains the dedicated `nexos-agent` peer boundary
+- documentation reflects the current integrated evidence
 
 ## Outcome
 
-**Stage 4 is VERIFIED for the standalone read-only mount-worker implementation.**
+**Stage 4B is VERIFIED.**
 
-The next required integration step is to connect the worker to `nexos-agent) using the dedicated agent peer identity, without reintroducing host mount-namespace isolation.
+The complete verified path is:
 
-## Stage 4B — nexos-agent integration
-
-**Status:** IN PROGRESS
-
-The standalone mount worker remains VERIFIED. The next integration layer now routes the existing `mount` agent action through the fixed Unix socket `/run/nexos-mount-worker.sock` instead of executing `mount` inside `nexos-agent`.
-
-Integration boundary:
-
-```text
-Spring Boot → nexos-agent → nexos-mount-worker → /usr/bin/mount
+```
+Spring Boot REST API
+  -> nexos-agent
+  -> nexos-mount-proxy
+  -> nexos-mount-worker
+  -> physical USB
 ```
 
-Current implementation on this branch:
-- `nexos-agent` retains Admin-only authorization and high-level mount payload validation.
-- `nexos-agent` sends a bounded, fixed-schema mount request to the worker over AF_UNIX only.
-- `nexos-agent` does not execute `/usr/bin/mount` for this action anymore.
-- Worker response identity is checked against protocol version and request ID.
-- Worker failures are mapped to the agent's structured error codes.
-- Agent privileged audit remains around the complete mount operation.
-- Worker socket ownership is `root:nexos-agent-clients` with mode `0660`; worker-side SO_PEERCRED still requires the currently configured root peer identity.
-
-**Not yet verified:** local Go tests, VM end-to-end Spring Boot → agent → worker flow, and negative integration cases. Do not mark Stage 4B VERIFIED until those checks pass.
+No merge is implied by this verification; PR review remains a separate step.
