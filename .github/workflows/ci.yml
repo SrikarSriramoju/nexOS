@@ -62,6 +62,9 @@ jobs:
             "--format" "SARIF"
             "--out" "dependency-check-reports"
             "--enableRetired"
+            # OSS Index is an external analyzer and can fail transiently.
+            # NVD remains the authoritative vulnerability source for this CI check.
+            "--disableOssIndex"
           )
           if [ -n "${NVD_API_KEY:-}" ]; then
             args+=("--nvdApiKey" "${NVD_API_KEY}")
