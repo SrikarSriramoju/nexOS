@@ -16,10 +16,11 @@ func handleConnection(conn net.Conn, allowedUser string){
  uConn,ok:=conn.(*net.UnixConn);if !ok{sendError(conn,"req-unknown",ErrInternalError);return}
  if ec:=AuthenticatePeer(uConn,allowedUser);ec!=nil{sendError(conn,"req-unknown",ec.Code);return}
  data,err:=io.ReadAll(io.LimitReader(conn,4097));if err!=nil||len(data)==0||len(data)>4096{sendError(conn,"req-unknown",ErrInvalidRequest);return}
- var envelope struct{Action string `json:"action"`}; dec:=json.NewDecoder(bytesReader(data));dec.DisallowUnknownFields()
- if err:=dec.Decode(&envelope);err!=nil{sendError(conn,"req-unknown",ErrInvalidRequest);return}
+ var envelope map[string]json.RawMessage; dec:=json.NewDecoder(bytesReader(data))
+ if err:=dec.Decode(&envelope);err!=nil||envelope==nil{sendError(conn,"req-unknown",ErrInvalidRequest);return}
+ var action string;if raw,ok:=envelope["action"];!ok||json.Unmarshal(raw,&action)!=nil{sendError(conn,"req-unknown",ErrInvalidRequest);return}
  var extra any;if err:=dec.Decode(&extra);err!=io.EOF{sendError(conn,"req-unknown",ErrInvalidRequest);return}
- switch envelope.Action{
+ switch action{
  case ActionMount:
   var req MountRequest;if err:=json.Unmarshal(data,&req);err!=nil{sendError(conn,"req-unknown",ErrInvalidRequest);return}
   if ec:=ValidateRequest(&req);ec!=nil{sendError(conn,req.RequestID,ec.Code);return}
