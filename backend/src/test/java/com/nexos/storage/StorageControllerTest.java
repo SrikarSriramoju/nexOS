@@ -20,6 +20,10 @@ class StorageControllerTest {
 
     private final ObjectMapper mapper = new ObjectMapper();
 
+    private StorageController controller() {
+        return new StorageController(storageService, mapper);
+    }
+
     @Test
     void successfulMountReturnsAgentData() {
         StorageController controller = new StorageController(storageService);
@@ -30,7 +34,7 @@ class StorageControllerTest {
                 "/dev/disk/by-id/usb-test", "usb-test", "vfat"));
 
         assertEquals(HttpStatus.OK, response.getStatusCode());
-        assertEquals(data, response.getBody());
+        assertEquals(java.util.Map.of("mounted", true), response.getBody());
     }
 
     @Test
@@ -79,7 +83,7 @@ class StorageControllerTest {
         when(storageService.unmount("/dev/disk/by-id/usb-test", "usb-test", "vfat")).thenReturn(data);
         var response = controller.unmount(new StorageController.MountRequest("/dev/disk/by-id/usb-test", "usb-test", "vfat"));
         assertEquals(HttpStatus.OK, response.getStatusCode());
-        assertEquals(data, response.getBody());
+        assertEquals(java.util.Map.of("mounted", false), response.getBody());
     }
 
     @Test
