@@ -1,6 +1,8 @@
 package com.nexos.system;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nexos.agent.AgentException;
 import com.nexos.agent.AgentOperationsService;
 import org.springframework.http.HttpStatus;
@@ -14,9 +16,11 @@ import java.util.Map;
 @RequestMapping("/api/system/power")
 public class PowerController {
     private final AgentOperationsService agentOperations;
+    private final ObjectMapper objectMapper;
 
-    public PowerController(AgentOperationsService agentOperations) {
+    public PowerController(AgentOperationsService agentOperations, ObjectMapper objectMapper) {
         this.agentOperations = agentOperations;
+        this.objectMapper = objectMapper;
     }
 
     @PostMapping("/reboot")
@@ -36,7 +40,7 @@ public class PowerController {
             return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
                     .body(Map.of("error", "invalid power operation response"));
         }
-        return ResponseEntity.ok(data);
+        return ResponseEntity.ok(objectMapper.convertValue(data, new TypeReference<Map<String, Object>>() {}));
     }
 
     private ResponseEntity<?> executeUnchecked(java.util.function.Supplier<JsonNode> operation) {
