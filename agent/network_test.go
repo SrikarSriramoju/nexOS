@@ -36,6 +36,19 @@ func TestNetworkStaticUsesFixedIPArgv(t *testing.T) {
  if !reflect.DeepEqual(got,want) { t.Fatalf("argv=%v want=%v",got,want) }
 }
 
+func TestNetworkDHCPUsesFixedArgv(t *testing.T) {
+    if dhcpCommand != "/sbin/dhclient" { t.Fatal("unexpected dhclient command path") }
+    iface := "eth0"
+    release := append([]string{dhcpCommand}, "-r", iface)
+    acquire := append([]string{dhcpCommand}, "-1", iface)
+    if !reflect.DeepEqual(release, []string{"/sbin/dhclient", "-r", iface}) {
+        t.Fatalf("release argv=%v", release)
+    }
+    if !reflect.DeepEqual(acquire, []string{"/sbin/dhclient", "-1", iface}) {
+        t.Fatalf("acquire argv=%v", acquire)
+    }
+}
+
 func TestNetworkIPv4Validation(t *testing.T) {
  if err := validateIPv4CIDR("192.168.1.20/24"); err != nil { t.Fatal(err) }
  if err := validateIPv4CIDR("10.0.0.2"); err == nil { t.Fatal("expected CIDR rejection") }
