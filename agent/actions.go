@@ -28,6 +28,7 @@ func NewActionRegistryWithDependencies(runner commandRunner, mountClient mountWo
         actionServiceRestart: handleServiceRestart(runner),
         actionMount: handleMount(mountClient),
         actionUnmount: handleUnmount(mountClient),
+        actionNetworkConfigure: handleNetworkConfigure(runner),
     }}
 }
 
@@ -189,4 +190,36 @@ func handleUnmount(client mountWorkerClient) ActionHandler {
   p,err:=decodeUnmountPayload(request.Payload);if err!=nil{return nil,err}
   return client.Unmount(ctx,mountWorkerRequest{Version:mountWorkerProtocolVersion,RequestID:request.RequestID,Action:mountWorkerActionUnmount,Device:p.Device,MountName:p.MountName,FileSystem:p.Filesystem})
  }
+}
+
+
+type networkConfigurePayload struct {
+	Interface string `json:"interface"`
+	Method string `json:"method"`
+	Address string `json:"address,omitempty"`
+	Gateway string `json:"gateway,omitempty"`
+	Up *bool `json:"up,omitempty"`
+}
+
+func decodeNetworkConfigurePayload(raw json.RawMessage) (networkConfigurePayload, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) { return networkConfigurePayload{}, &actionError{code: errInvalidPayload, message: "payload must be a JSON object"} }
+	decoder := json.NewDecoder(bytes.NewReader(trimmed)); decoder.DisallowUnknownFields()
+	var p networkConfigurePayload
+	if err := decoder.Decode(&p); err != nil { return p, &actionError{code: errInvalidPayload, message: "invalid network configuration payload"} }
+	var extra any; if err := decoder.Decode(&extra); err != io.EOF { return p, &actionError{code: errInvalidPayload, message: "payload must contain exactly one JSON object"} }
+	if p.Interface == "" || len(p.Interface) > 15 || p.Interface == "." || p.Interface == ".." { return p, &actionError{code: errInvalidPayload, message: "interface is required and must be a valid Linux interface name"} }
+	for _, r := range p.Interface { if r > 127 || !(unicode.IsLetter(r) || unicode.IsDigit(r) || r == '.' || r == '_' || r == '-') { return p, &actionError{code: errInvalidPayload, message: "interface contains invalid characters"} } }
+	if p.Method != "static" && p.Method != "dhcp" && p.Method != "manual" { return p, &actionError{code: errForbidden, message: "network method is not allowed"} }
+	if p.Method == "static" && p.Address == "" { return p, &actionError{code: errInvalidPayload, message: "address is required for static configuration"} }
+	if p.Method != "static" && (p.Address != "" || p.Gateway != "") { return p, &actionError{code: errInvalidPayload, message: "address and gateway are only valid for static configuration"} }
+	if p.Method == "manual" && p.Up == nil { return p, &actionError{code: errInvalidPayload, message: "up is required for manual configuration"} }
+	return p, nil
+}
+
+func handleNetworkConfigure(runner commandRunner) ActionHandler {
+	return func(ctx context.Context, request Request) (map[string]any, error) {
+		p, err := decodeNetworkConfigurePayload(request.Payload); if err != nil { return nil, err }
+		return performNetworkConfigure(ctx, runner, p)
+	}
 }
