@@ -12,6 +12,10 @@ public class StorageService {
         this.agentOperations = agentOperations;
     }
 
+    public JsonNode unmount(String device, String mountName, String filesystem) {
+        return agentOperations.unmount(device, mountName, filesystem);
+    }
+
     public JsonNode mount(String device, String mountName, String filesystem) {
         return agentOperations.mount(device, mountName, filesystem);
     }
