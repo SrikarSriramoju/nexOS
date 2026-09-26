@@ -3,7 +3,6 @@ package main
 import (
  "context"
  "encoding/json"
- "errors"
  "reflect"
  "testing"
 )
@@ -42,7 +41,6 @@ func TestNetworkStaticUsesFixedIPArgv(t *testing.T) {
 }
 
 func TestNetworkFailureMapsOperationError(t *testing.T) {
- _=errors.New("failed")
  // Use a real interface only to ensure malformed payload never reaches runner.
  _,err:=decodeNetworkConfigurePayload(json.RawMessage(`{"interface":"eth0","method":"static","address":"bad"}`))
  if err==nil { t.Fatal("expected invalid address") }
