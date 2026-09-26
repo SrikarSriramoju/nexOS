@@ -28,6 +28,8 @@ func NewActionRegistryWithDependencies(runner commandRunner, mountClient mountWo
         actionMount: handleMount(mountClient),
         actionUnmount: handleUnmount(mountClient),
         actionNetworkConfigure: handleNetworkConfigure(runner),
+        actionSystemReboot: handleSystemPower(runner, "reboot"),
+        actionSystemShutdown: handleSystemPower(runner, "poweroff"),
     }}
 }
 
@@ -222,3 +224,18 @@ func handleNetworkConfigure(runner commandRunner) ActionHandler {
 		return performNetworkConfigure(ctx, runner, p)
 	}
 }
+
+const systemPowerCommand = "/usr/bin/systemctl"
+
+func handleSystemPower(runner commandRunner, operation string) ActionHandler {
+    return func(ctx context.Context, request Request) (map[string]any, error) {
+        if err := runner.Run(ctx, systemPowerCommand, operation); err != nil {
+            if ctx.Err() != nil {
+                return nil, &actionError{code: errTimeout, message: "system power operation timed out"}
+            }
+            return nil, &actionError{code: errOperationFailed, message: "system power operation failed"}
+        }
+        return map[string]any{"operation": operation, "accepted": true}, nil
+    }
+}
+
