@@ -7,7 +7,6 @@ import (
     "io"
     "os/exec"
     "strings"
-    "unicode"
 )
 
 type ActionHandler func(ctx context.Context, request Request) (map[string]any, error)
@@ -209,7 +208,7 @@ func decodeNetworkConfigurePayload(raw json.RawMessage) (networkConfigurePayload
 	if err := decoder.Decode(&p); err != nil { return p, &actionError{code: errInvalidPayload, message: "invalid network configuration payload"} }
 	var extra any; if err := decoder.Decode(&extra); err != io.EOF { return p, &actionError{code: errInvalidPayload, message: "payload must contain exactly one JSON object"} }
 	if p.Interface == "" || len(p.Interface) > 15 || p.Interface == "." || p.Interface == ".." { return p, &actionError{code: errInvalidPayload, message: "interface is required and must be a valid Linux interface name"} }
-	for _, r := range p.Interface { if r > 127 || !(unicode.IsLetter(r) || unicode.IsDigit(r) || r == '.' || r == '_' || r == '-') { return p, &actionError{code: errInvalidPayload, message: "interface contains invalid characters"} } }
+	for i := 0; i < len(p.Interface); i++ { c := p.Interface[i]; if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-') { return p, &actionError{code: errInvalidPayload, message: "interface contains invalid characters"} } }
 	if p.Method != "static" && p.Method != "dhcp" && p.Method != "manual" { return p, &actionError{code: errForbidden, message: "network method is not allowed"} }
 	if p.Method == "static" && p.Address == "" { return p, &actionError{code: errInvalidPayload, message: "address is required for static configuration"} }
 	if p.Method != "static" && (p.Address != "" || p.Gateway != "") { return p, &actionError{code: errInvalidPayload, message: "address and gateway are only valid for static configuration"} }
