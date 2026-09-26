@@ -12,7 +12,8 @@ import (
 func setupUnmountDevice(t *testing.T)(string,string){
  t.Helper()
  oldEval,oldStat:=evalSymlinks,osStat
- t.Cleanup(func(){evalSymlinks=oldEval;osStat=oldStat})
+ oldBase,oldInfo:=mountBaseDir,mountinfoPath
+ t.Cleanup(func(){evalSymlinks=oldEval;osStat=oldStat;mountBaseDir=oldBase;mountinfoPath=oldInfo})
  evalSymlinks=func(path string)(string,error){if path=="/dev/disk/by-id/usb-test"{return "/dev/sda1",nil};if path=="/sys/dev/block/8:1"{return "/sys/devices/usb/sda1",nil};return "",os.ErrNotExist}
  st:=syscall.Stat_t{Rdev:(8<<8)|1}
  osStat=func(name string)(os.FileInfo,error){if name=="/dev/sda1"{return mockFileInfo{mode:os.ModeDevice,sys:&st},nil};return nil,os.ErrNotExist}
