@@ -45,6 +45,7 @@ type mountWorkerResponse struct {
 const (
 	mountWorkerProtocolVersion = "v1"
 	mountWorkerActionMount     = "mount"
+	mountWorkerActionUnmount   = "unmount"
 	mountWorkerStatusSuccess   = "SUCCESS"
 )
 
