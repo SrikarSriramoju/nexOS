@@ -167,7 +167,7 @@ jobs:
   # Privileged agent: Go unit/security tests
   # ============================================================
   agent:
-    name: nexos-agent (Go)
+    name: nexos-agent (Go 1.25)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
