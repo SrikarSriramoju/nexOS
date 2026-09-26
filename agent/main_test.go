@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"bufio"
 	"encoding/json"
 	"errors"
@@ -275,4 +276,27 @@ func TestHandleConnectionTimeoutCanReturnError(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for test write")
 	}
+}
+
+
+func TestSystemPowerAuditTargets(t *testing.T) {
+    if got := auditTarget(Request{Action: actionSystemReboot}); got != "reboot" {
+        t.Fatalf("reboot audit target=%q", got)
+    }
+    if got := auditTarget(Request{Action: actionSystemShutdown}); got != "poweroff" {
+        t.Fatalf("shutdown audit target=%q", got)
+    }
+}
+
+func TestSystemPowerUsesBoundedContext(t *testing.T) {
+    ctx, cancel := contextForAction(actionSystemReboot)
+    defer cancel()
+    if _, ok := ctx.Deadline(); !ok {
+        t.Fatal("expected bounded deadline for system.reboot")
+    }
+    ctx, cancel = contextForAction(actionSystemShutdown)
+    defer cancel()
+    if _, ok := ctx.Deadline(); !ok {
+        t.Fatal("expected bounded deadline for system.shutdown")
+    }
 }
