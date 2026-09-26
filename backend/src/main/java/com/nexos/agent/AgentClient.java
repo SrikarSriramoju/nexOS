@@ -67,6 +67,18 @@ public class AgentClient {
     }
 
 
+    public JsonNode reboot(String userId, String role) {
+        if (userId == null || userId.isBlank()) throw new IllegalArgumentException("userId is required");
+        if (role == null || role.isBlank()) throw new IllegalArgumentException("role is required");
+        return call("system.reboot", userId, role, objectMapper.createObjectNode(), MOUNT_TIMEOUT);
+    }
+
+    public JsonNode shutdown(String userId, String role) {
+        if (userId == null || userId.isBlank()) throw new IllegalArgumentException("userId is required");
+        if (role == null || role.isBlank()) throw new IllegalArgumentException("role is required");
+        return call("system.shutdown", userId, role, objectMapper.createObjectNode(), MOUNT_TIMEOUT);
+    }
+
     public JsonNode configureNetwork(String userId, String role, String interfaceName, String method, String address, String gateway, Boolean up) {
         if (userId == null || userId.isBlank()) throw new IllegalArgumentException("userId is required");
         if (role == null || role.isBlank()) throw new IllegalArgumentException("role is required");
