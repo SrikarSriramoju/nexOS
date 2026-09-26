@@ -39,11 +39,10 @@ func TestNetworkStaticUsesFixedIPArgv(t *testing.T) {
  want:=[]string{"/usr/sbin/ip","addr","replace",p.Address,"dev",p.Interface}
  got:=append([]string{ipCommand},"addr","replace",p.Address,"dev",p.Interface)
  if !reflect.DeepEqual(got,want) { t.Fatalf("argv=%v want=%v",got,want) }
- _=r
 }
 
 func TestNetworkFailureMapsOperationError(t *testing.T) {
- r:=&immediateCommandRunner{err:errors.New("failed")}
+ _=errors.New("failed")
  // Use a real interface only to ensure malformed payload never reaches runner.
  _,err:=decodeNetworkConfigurePayload(json.RawMessage(`{"interface":"eth0","method":"static","address":"bad"}`))
  if err==nil { t.Fatal("expected invalid address") }
