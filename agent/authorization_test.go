@@ -102,3 +102,16 @@ func TestAuthorizeSystemPowerRequiresAdmin(t *testing.T) {
         }
     }
 }
+
+
+func TestAuthorizeSystemPowerRequiresTrustedPeer(t *testing.T) {
+    for _, action := range []string{actionSystemReboot, actionSystemShutdown} {
+        request := Request{UserID: "admin", Role: string(RoleAdmin), Action: action}
+        if err := authorizeActionWithPeer(request, PeerCredentials{UID: 2000}, 1000); err == nil {
+            t.Fatalf("untrusted peer was allowed for %s", action)
+        }
+        if err := authorizeActionWithPeer(request, PeerCredentials{UID: 1000}, 1000); err != nil {
+            t.Fatalf("trusted peer was rejected for %s: %v", action, err)
+        }
+    }
+}
