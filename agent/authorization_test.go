@@ -93,3 +93,12 @@ func TestAuthorizeServiceRestartInvalidRoleRejected(t *testing.T) {
 		t.Fatalf("expected UNAUTHORIZED, got %v", err)
 	}
 }
+
+
+func TestAuthorizeSystemPowerRequiresAdmin(t *testing.T) {
+    for _, action := range []string{actionSystemReboot, actionSystemShutdown} {
+        if err := authorizeAction(Request{UserID: "operator", Role: string(RoleOperator), Action: action}); err == nil {
+            t.Fatalf("operator was allowed for %s", action)
+        }
+    }
+}
