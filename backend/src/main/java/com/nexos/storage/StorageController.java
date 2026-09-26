@@ -19,6 +19,21 @@ public class StorageController {
         this.storageService = storageService;
     }
 
+    @PostMapping("/unmount")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<?> unmount(@RequestBody MountRequest request) {
+        try {
+            JsonNode data = storageService.unmount(request.device(), request.mountName(), request.filesystem());
+            return ResponseEntity.ok(data);
+        } catch (AgentUnavailableException e) {
+            return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(Map.of("error", "storage operations temporarily unavailable"));
+        } catch (AgentException e) {
+            if (e.getMessage() != null && e.getMessage().contains("[FORBIDDEN]")) return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", "agent refused the requested operation"));
+            if (e.getMessage() != null && e.getMessage().contains("[INVALID_REQUEST]")) return ResponseEntity.badRequest().body(Map.of("error", "invalid unmount request"));
+            return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(Map.of("error", "storage operation failed"));
+        }
+    }
+
     @PostMapping("/mount")
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<?> mount(@RequestBody MountRequest request) {
