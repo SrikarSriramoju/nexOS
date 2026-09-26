@@ -66,6 +66,17 @@ public class AgentClient {
         return call("unmount", userId, role, payload, MOUNT_TIMEOUT);
     }
 
+
+    public JsonNode configureNetwork(String userId, String role, String interfaceName, String method, String address, String gateway, Boolean up) {
+        if (userId == null || userId.isBlank()) throw new IllegalArgumentException("userId is required");
+        if (role == null || role.isBlank()) throw new IllegalArgumentException("role is required");
+        var payload = objectMapper.createObjectNode().put("interface", interfaceName).put("method", method);
+        if (address != null) payload.put("address", address);
+        if (gateway != null) payload.put("gateway", gateway);
+        if (up != null) payload.put("up", up);
+        return call("network.configure", userId, role, payload, MOUNT_TIMEOUT);
+    }
+
     public JsonNode mount(String userId, String role, String device, String mountName, String filesystem) {
         if (userId == null || userId.isBlank()) {
             throw new IllegalArgumentException("userId is required");

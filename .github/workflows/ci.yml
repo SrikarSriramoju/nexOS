@@ -161,3 +161,23 @@ jobs:
             ghcr.io/${{ github.repository_owner }}/nexos:latest-${{ matrix.arch }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+
+  # ============================================================
+  # Privileged agent: Go unit/security tests
+  # ============================================================
+  agent:
+    name: nexos-agent (Go 1.25)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Go 1.25
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.25'
+      - name: Agent unit tests
+        working-directory: agent
+        run: go test ./...
+      - name: Agent build
+        working-directory: agent
+        run: go build ./...
