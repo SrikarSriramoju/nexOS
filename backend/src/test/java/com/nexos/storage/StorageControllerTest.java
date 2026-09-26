@@ -73,6 +73,16 @@ class StorageControllerTest {
     }
 
     @Test
+    void successfulUnmountReturnsAgentData() {
+        StorageController controller = new StorageController(storageService);
+        var data = mapper.createObjectNode().put("mounted", false);
+        when(storageService.unmount("/dev/disk/by-id/usb-test", "usb-test", "vfat")).thenReturn(data);
+        var response = controller.unmount(new StorageController.MountRequest("/dev/disk/by-id/usb-test", "usb-test", "vfat"));
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        assertEquals(data, response.getBody());
+    }
+
+    @Test
     void controllerRequiresAdminRole() throws Exception {
         var method = StorageController.class.getDeclaredMethod("mount", StorageController.MountRequest.class);
         var annotation = method.getAnnotation(org.springframework.security.access.prepost.PreAuthorize.class);
