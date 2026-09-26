@@ -23,7 +23,7 @@ class PowerControllerTest {
         when(agentOperations.reboot()).thenReturn(
                 mapper.createObjectNode().put("operation", "reboot").put("accepted", true));
 
-        var response = new PowerController(agentOperations).reboot();
+        var response = new PowerController(agentOperations, mapper).reboot();
 
         assertEquals(HttpStatus.OK, response.getStatusCode());
         assertEquals(java.util.Map.of("operation", "reboot", "accepted", true),
@@ -35,7 +35,7 @@ class PowerControllerTest {
         when(agentOperations.shutdown()).thenReturn(
                 mapper.createObjectNode().put("operation", "poweroff").put("accepted", true));
 
-        var response = new PowerController(agentOperations).shutdown();
+        var response = new PowerController(agentOperations, mapper).shutdown();
 
         assertEquals(HttpStatus.OK, response.getStatusCode());
     }
