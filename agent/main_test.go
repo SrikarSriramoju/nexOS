@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"bufio"
 	"encoding/json"
 	"errors"
@@ -31,17 +30,17 @@ func TestValidateRequest(t *testing.T) {
 			},
 		},
 		{
-			name: "wrong version",
+			name:    "wrong version",
 			request: Request{Version: "v2", RequestID: "req-1", Action: "ping"},
 			wantErr: true,
 		},
 		{
-			name: "missing request id",
+			name:    "missing request id",
 			request: Request{Version: protocolVersion, Action: "ping"},
 			wantErr: true,
 		},
 		{
-			name: "missing action",
+			name:    "missing action",
 			request: Request{Version: protocolVersion, RequestID: "req-1"},
 			wantErr: true,
 		},
@@ -278,25 +277,24 @@ func TestHandleConnectionTimeoutCanReturnError(t *testing.T) {
 	}
 }
 
-
 func TestSystemPowerAuditTargets(t *testing.T) {
-    if got := auditTarget(Request{Action: actionSystemReboot}); got != "reboot" {
-        t.Fatalf("reboot audit target=%q", got)
-    }
-    if got := auditTarget(Request{Action: actionSystemShutdown}); got != "poweroff" {
-        t.Fatalf("shutdown audit target=%q", got)
-    }
+	if got := auditTarget(Request{Action: actionSystemReboot}); got != "reboot" {
+		t.Fatalf("reboot audit target=%q", got)
+	}
+	if got := auditTarget(Request{Action: actionSystemShutdown}); got != "poweroff" {
+		t.Fatalf("shutdown audit target=%q", got)
+	}
 }
 
 func TestSystemPowerUsesBoundedContext(t *testing.T) {
-    ctx, cancel := contextForAction(actionSystemReboot)
-    defer cancel()
-    if _, ok := ctx.Deadline(); !ok {
-        t.Fatal("expected bounded deadline for system.reboot")
-    }
-    ctx, cancel = contextForAction(actionSystemShutdown)
-    defer cancel()
-    if _, ok := ctx.Deadline(); !ok {
-        t.Fatal("expected bounded deadline for system.shutdown")
-    }
+	ctx, cancel := contextForAction(actionSystemReboot)
+	defer cancel()
+	if _, ok := ctx.Deadline(); !ok {
+		t.Fatal("expected bounded deadline for system.reboot")
+	}
+	ctx, cancel = contextForAction(actionSystemShutdown)
+	defer cancel()
+	if _, ok := ctx.Deadline(); !ok {
+		t.Fatal("expected bounded deadline for system.shutdown")
+	}
 }
