@@ -38,18 +38,46 @@ jobs:
         working-directory: backend
         run: bash ./mvnw -B -ntp -DskipTests package
 
-      - name: OWASP Dependency Check (Backend)
-        uses: dependency-check/Dependency-Check_Action@main
+      - name: Set up JDK 21 for OWASP Dependency Check
+        uses: actions/setup-java@v4
         with:
-          project: 'backend'
-          path: 'backend'
-          format: 'SARIF'
-          output: 'dependency-check-reports'
-          args: >
-            --scan backend
-            --data pom.xml
-            --enableRetired
+          distribution: temurin
+          java-version: '21'
 
+      - name: OWASP Dependency Check (Backend)
+        working-directory: backend
+        env:
+          NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
+        run: |
+          mkdir -p dependency-check-reports
+          version="12.1.0"
+          curl -fsSL -o /tmp/dependency-check.zip "https://github.com/jeremylong/DependencyCheck/releases/download/v${version}/dependency-check-${version}-release.zip"
+          rm -rf /tmp/dependency-check
+          mkdir -p /tmp/dependency-check
+          unzip -q /tmp/dependency-check.zip -d /tmp/dependency-check
+          chmod +x /tmp/dependency-check/dependency-check/bin/dependency-check.sh
+
+          args=(
+            "--scan" "."
+            "--format" "SARIF"
+            "--out" "dependency-check-reports"
+            "--enableRetired"
+            # OSS Index is an external analyzer and can fail transiently.
+            # NVD remains the authoritative vulnerability source for this CI check.
+            "--disableOssIndex"
+          )
+          if [ -n "${NVD_API_KEY:-}" ]; then
+            args+=("--nvdApiKey" "${NVD_API_KEY}")
+          fi
+
+          export JAVA_HOME="${JAVA_HOME_21_X64:-}"
+          if [ -z "${JAVA_HOME}" ]; then
+            JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")"
+          fi
+          export PATH="${JAVA_HOME}/bin:${PATH}"
+
+          java -version
+          /tmp/dependency-check/dependency-check/bin/dependency-check.sh "${args[@]}"
       - name: Upload OWASP report
         if: always()
         uses: actions/upload-artifact@v4

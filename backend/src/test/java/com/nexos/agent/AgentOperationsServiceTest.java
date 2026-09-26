@@ -45,6 +45,22 @@ class AgentOperationsServiceTest {
     }
 
     @Test
+    void mountUsesAuthenticatedUsernameAndStoredRole() {
+        User user = User.of("alice", "hash");
+        user.setRole("ADMIN");
+        authenticate(user);
+
+        JsonNode expected = mapper.createObjectNode().put("mounted", true);
+        when(agentClient.mount("alice", "Admin", "/dev/disk/by-id/usb-test", "usb-test", "vfat"))
+                .thenReturn(expected);
+
+        AgentOperationsService service = new AgentOperationsService(agentClient);
+        assertSame(expected, service.mount("/dev/disk/by-id/usb-test", "usb-test", "vfat"));
+
+        verify(agentClient).mount("alice", "Admin", "/dev/disk/by-id/usb-test", "usb-test", "vfat");
+    }
+
+    @Test
     void suppliedHttpIdentityCannotBeInjectedBecauseServiceHasNoIdentityParameters() {
         User user = User.of("alice", "hash");
         user.setRole("OPERATOR");

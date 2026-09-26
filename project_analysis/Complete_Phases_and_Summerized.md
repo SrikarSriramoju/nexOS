@@ -163,6 +163,7 @@ System power is explicitly described as **battery-side power, not wall power**. 
 - **Stage 2E — Spring Boot AgentClient: VERIFIED.** Unix-domain transport, bounded request/response handling, timeout, response validation, fail-closed exception types, backend tests, and live privileged E2E verification are complete.
 - **Stage 2E-B — Backend Integration / E2E: VERIFIED.** Authenticated Spring Boot requests successfully crossed the AF_UNIX boundary to the root agent and restarted the allow-listed test service in an isolated systemd environment.
 - **Stage 3 — Production OS peer identity: VERIFIED.** The temporary UID environment override was removed; the agent now requires `--allowed-peer-user` and enforces matching Linux `SO_PEERCRED` UID. Rogue same-group users were rejected in isolated verification while the legitimate `nexos-backend` caller succeeded.
+- **Stage 4 — Standalone read-only mount worker: VERIFIED.** The worker uses a constrained AF_UNIX protocol, USB persistent-path validation, block-device/sysfs validation, filesystem allow-list, fixed `/DATA/nexos-mounts` targets, strict mount-name validation, fixed read-only `/usr/bin/mount` execution, bounded timeout, and `SO_PEERCRED`. Native-host verification confirmed the worker shares the host mount namespace, successfully mounted a physical USB partition read-only, host `findmnt` observed the mount, writes failed with `Read-only file system`, no test file was created, and cleanup succeeded. The standalone hardware gate uses a temporary root peer configuration; dedicated `nexos-agent` peer integration remains next.
 
 **Phase 5 implementation sequence:**
 
@@ -275,7 +276,7 @@ Phase 5  nexos-agent                               IN PROGRESS
    ├─ Stage 2E                                   VERIFIED
    ├─ Stage 2E-B                                 VERIFIED
    ├─ Stage 3                                   VERIFIED
-   └─ Stage 4                                   PLANNED
+   └─ Stage 4                                   VERIFIED (standalone mount worker)
    ↓
 Phase 6  Web Terminal                              PLANNED
    ↓

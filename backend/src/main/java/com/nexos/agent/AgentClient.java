@@ -27,6 +27,7 @@ public class AgentClient {
     private static final int MAX_REQUEST_BYTES = 64 * 1024;
     private static final int MAX_RESPONSE_BYTES = 64 * 1024;
     private static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration MOUNT_TIMEOUT = Duration.ofSeconds(20);
     private static final String DEFAULT_SOCKET = "/run/nexos-agent.sock";
 
     private final ObjectMapper objectMapper;
@@ -58,7 +59,25 @@ public class AgentClient {
         return call("service.restart", userId, role, payload);
     }
 
+    public JsonNode mount(String userId, String role, String device, String mountName, String filesystem) {
+        if (userId == null || userId.isBlank()) {
+            throw new IllegalArgumentException("userId is required");
+        }
+        if (role == null || role.isBlank()) {
+            throw new IllegalArgumentException("role is required");
+        }
+        var payload = objectMapper.createObjectNode()
+                .put("device", device)
+                .put("mountName", mountName)
+                .put("filesystem", filesystem);
+        return call("mount", userId, role, payload, MOUNT_TIMEOUT);
+    }
+
     public JsonNode call(String action, String userId, String role, JsonNode payload) {
+        return call(action, userId, role, payload, timeout);
+    }
+
+    private JsonNode call(String action, String userId, String role, JsonNode payload, Duration operationTimeout) {
         if (action == null || action.isBlank() || action.length() > 128) {
             throw new IllegalArgumentException("invalid action");
         }
@@ -94,7 +113,7 @@ public class AgentClient {
             channel.connect(UnixDomainSocketAddress.of(socketPath));
             writeFully(channel, requestBytes);
             channel.shutdownOutput();
-            byte[] responseBytes = readBounded(channel, MAX_RESPONSE_BYTES, timeout);
+            byte[] responseBytes = readBounded(channel, MAX_RESPONSE_BYTES, operationTimeout);
             return parseResponse(responseBytes, request.path("requestId").asText());
         } catch (AgentException e) {
             throw e;

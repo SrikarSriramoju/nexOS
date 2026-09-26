@@ -136,17 +136,31 @@ Only actions explicitly registered by the agent may execute.
 |---|---|---|
 | `ping` | `{}` | `{ "pong": true }` |
 
-### Planned privileged actions
+### Privileged actions
 
-These names are protocol reservations, not permission grants. They must not be implemented until their individual schemas, authorization rules, audit events, and tests are complete.
+`mount` is implemented as a narrowly constrained Stage 4 action. It is Admin-only, requires the trusted OS peer identity, accepts only a USB persistent device path, an allow-listed filesystem type, and a derived mount name, and always mounts read-only.
 
+Mount payload:
+
+```json
+{
+  "device": "/dev/disk/by-id/usb-<persistent-id>-part1",
+  "mountName": "usb-test",
+  "filesystem": "vfat"
+}
+```
+
+The agent accepts only `/dev/disk/by-id/usb-...` device paths, resolves the path and verifies the resulting block device is USB-backed, allows only `ext4`, `vfat`, `exfat`, or `ntfs3`, derives the target under `/DATA/nexos-mounts/<mountName>`, and invokes `/usr/bin/mount -r -t <filesystem> <device> <target>`. Mount execution is bounded by a 15-second deadline. Read-write mounts, arbitrary mount options, arbitrary mount points, and non-USB devices are rejected.
+
+Other names remain protocol reservations, not permission grants. They must not be implemented until their individual schemas, authorization rules, audit events, and tests are complete.
+
+- `mount`
 - `terminal.open`
 - `system.reboot`
 - `system.shutdown`
 - `network.interface`
 - `package.install`
 - `service.restart`
-- `mount`
 - `unmount`
 - `pool.create`
 

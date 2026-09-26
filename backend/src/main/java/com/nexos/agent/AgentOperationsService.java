@@ -24,6 +24,11 @@ public class AgentOperationsService {
         return agentClient.restartService(user.getUsername(), toAgentRole(user.getRole()), service);
     }
 
+    public JsonNode mount(String device, String mountName, String filesystem) {
+        User user = authenticatedUser();
+        return agentClient.mount(user.getUsername(), toAgentRole(user.getRole()), device, mountName, filesystem);
+    }
+
     private static String toAgentRole(String applicationRole) {
         if (applicationRole == null) {
             throw new IllegalStateException("authenticated user role is required");

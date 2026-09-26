@@ -21,12 +21,12 @@ func authorizeAction(request Request) error {
 	case actionPing:
 		return nil
 	case actionServiceRestart:
-		if !isDefinedRole(request.Role) {
-			return unauthorizedError("caller role is required for this action")
-		}
-		if request.Role != string(RoleAdmin) && request.Role != string(RoleOperator) {
-			return forbiddenError("caller role is not permitted for this action")
-		}
+		if !isDefinedRole(request.Role) { return unauthorizedError("caller role is required for this action") }
+		if request.Role != string(RoleAdmin) && request.Role != string(RoleOperator) { return forbiddenError("caller role is not permitted for this action") }
+		return nil
+	case actionMount:
+		if !isDefinedRole(request.Role) { return unauthorizedError("caller role is required for this action") }
+		if request.Role != string(RoleAdmin) { return forbiddenError("caller role is not permitted for this action") }
 		return nil
 	default:
 		return nil
@@ -39,7 +39,7 @@ func authorizeActionWithPeer(request Request, peer PeerCredentials, allowedPeerU
 	if err := authorizeAction(request); err != nil {
 		return err
 	}
-	if request.Action == actionServiceRestart {
+	if isPrivilegedAction(request.Action) {
 		if peer.UID != allowedPeerUID {
 			return forbiddenError("operating-system caller is not trusted")
 		}
@@ -71,3 +71,7 @@ type authorizationError struct {
 
 func (e *authorizationError) Error() string { return e.message }
 func (e *authorizationError) Code() string  { return e.code }
+
+func isPrivilegedAction(action string) bool {
+	return action == actionServiceRestart || action == actionMount
+}

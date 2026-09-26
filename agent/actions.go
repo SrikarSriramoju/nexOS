@@ -1,108 +1,172 @@
 package main
 
 import (
-	"bytes"
-	"context"
-	"encoding/json"
-	"io"
-	"os/exec"
+    "bytes"
+    "context"
+    "encoding/json"
+    "io"
+    "os/exec"
+    "strings"
+    "unicode"
 )
 
 type ActionHandler func(ctx context.Context, request Request) (map[string]any, error)
 
-type ActionRegistry struct {
-	handlers map[string]ActionHandler
-}
+type ActionRegistry struct { handlers map[string]ActionHandler }
 
 func NewActionRegistry() *ActionRegistry {
-	return NewActionRegistryWithRunner(execCommandRunner{})
+    return NewActionRegistryWithDependencies(execCommandRunner{}, newMountWorkerClient())
 }
 
 func NewActionRegistryWithRunner(runner commandRunner) *ActionRegistry {
-	return &ActionRegistry{handlers: map[string]ActionHandler{
-		actionPing:           handlePing,
-		actionServiceRestart: handleServiceRestart(runner),
-	}}
+    return NewActionRegistryWithDependencies(runner, newMountWorkerClient())
+}
+
+func NewActionRegistryWithDependencies(runner commandRunner, mountClient mountWorkerClient) *ActionRegistry {
+    return &ActionRegistry{handlers: map[string]ActionHandler{
+        actionPing: handlePing,
+        actionServiceRestart: handleServiceRestart(runner),
+        actionMount: handleMount(mountClient),
+    }}
 }
 
 func (r *ActionRegistry) Handler(action string) (ActionHandler, bool) {
-	handler, ok := r.handlers[action]
-	return handler, ok
+    handler, ok := r.handlers[action]
+    return handler, ok
 }
 
 func handlePing(ctx context.Context, request Request) (map[string]any, error) {
-	return map[string]any{"pong": true}, nil
+    return map[string]any{"pong": true}, nil
 }
 
-type serviceRestartPayload struct {
-	Service string `json:"service"`
-}
+type serviceRestartPayload struct { Service string `json:"service"` }
 
-var allowedServices = map[string]struct{}{
-	"nexos-agent-test.service": {},
-}
+var allowedServices = map[string]struct{}{"nexos-agent-test.service": {}}
 
 func decodeServiceRestartPayload(raw json.RawMessage) (string, error) {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return "", &actionError{code: errInvalidPayload, message: "payload must be a JSON object"}
-	}
-
-	decoder := json.NewDecoder(bytes.NewReader(trimmed))
-	decoder.DisallowUnknownFields()
-	var payload serviceRestartPayload
-	if err := decoder.Decode(&payload); err != nil {
-		return "", &actionError{code: errInvalidPayload, message: "payload must contain only the service field"}
-	}
-	var extra any
-	if err := decoder.Decode(&extra); err != io.EOF {
-		return "", &actionError{code: errInvalidPayload, message: "payload must contain exactly one JSON object"}
-	}
-	if payload.Service == "" {
-		return "", &actionError{code: errInvalidPayload, message: "service is required"}
-	}
-	if _, ok := allowedServices[payload.Service]; !ok {
-		return "", &actionError{code: errForbidden, message: "service is not allowed"}
-	}
-	return payload.Service, nil
+    trimmed := bytes.TrimSpace(raw)
+    if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+        return "", &actionError{code: errInvalidPayload, message: "payload must be a JSON object"}
+    }
+    decoder := json.NewDecoder(bytes.NewReader(trimmed))
+    decoder.DisallowUnknownFields()
+    var payload serviceRestartPayload
+    if err := decoder.Decode(&payload); err != nil {
+        return "", &actionError{code: errInvalidPayload, message: "payload must contain only the service field"}
+    }
+    var extra any
+    if err := decoder.Decode(&extra); err != io.EOF {
+        return "", &actionError{code: errInvalidPayload, message: "payload must contain exactly one JSON object"}
+    }
+    if payload.Service == "" { return "", &actionError{code: errInvalidPayload, message: "service is required"} }
+    if _, ok := allowedServices[payload.Service]; !ok {
+        return "", &actionError{code: errForbidden, message: "service is not allowed"}
+    }
+    return payload.Service, nil
 }
 
-type commandRunner interface {
-	Run(ctx context.Context, name string, args ...string) error
-}
-
+type commandRunner interface { Run(ctx context.Context, name string, args ...string) error }
 type execCommandRunner struct{}
-
 func (execCommandRunner) Run(ctx context.Context, name string, args ...string) error {
-	return exec.CommandContext(ctx, name, args...).Run()
+    return exec.CommandContext(ctx, name, args...).Run()
 }
 
 func handleServiceRestart(runner commandRunner) ActionHandler {
-	return func(ctx context.Context, request Request) (map[string]any, error) {
-		service, err := decodeServiceRestartPayload(request.Payload)
-		if err != nil {
-			return nil, err
-		}
-		command, args := buildServiceRestartCommand(service)
-		if err := runner.Run(ctx, command, args...); err != nil {
-			if ctx.Err() != nil {
-				return nil, &actionError{code: errTimeout, message: "service restart timed out"}
-			}
-			return nil, &actionError{code: errOperationFailed, message: "service restart failed"}
-		}
-		return map[string]any{"service": service, "restarted": true}, nil
-	}
+    return func(ctx context.Context, request Request) (map[string]any, error) {
+        service, err := decodeServiceRestartPayload(request.Payload)
+        if err != nil { return nil, err }
+        command, args := buildServiceRestartCommand(service)
+        if err := runner.Run(ctx, command, args...); err != nil {
+            if ctx.Err() != nil { return nil, &actionError{code: errTimeout, message: "service restart timed out"} }
+            return nil, &actionError{code: errOperationFailed, message: "service restart failed"}
+        }
+        return map[string]any{"service": service, "restarted": true}, nil
+    }
 }
 
-type actionError struct {
-	code    string
-	message string
+type mountPayload struct {
+    Device     string `json:"device"`
+    MountName  string `json:"mountName"`
+    Filesystem string `json:"filesystem"`
 }
 
+const (
+    mountRoot = "/DATA/nexos-mounts"
+    mountCommandPath = "/usr/bin/mount"
+    maxMountNameLength = 64
+    maxDevicePathLength = 256
+)
+
+var allowedMountFilesystems = map[string]struct{}{
+    "ext4": {}, "vfat": {}, "exfat": {}, "ntfs3": {},
+}
+
+func decodeMountPayload(raw json.RawMessage) (mountPayload, error) {
+    trimmed := bytes.TrimSpace(raw)
+    if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+        return mountPayload{}, &actionError{code: errInvalidPayload, message: "payload must be a JSON object"}
+    }
+    decoder := json.NewDecoder(bytes.NewReader(trimmed))
+    decoder.DisallowUnknownFields()
+    var payload mountPayload
+    if err := decoder.Decode(&payload); err != nil {
+        return mountPayload{}, &actionError{code: errInvalidPayload, message: "payload must contain only device, mountName and filesystem"}
+    }
+    var extra any
+    if err := decoder.Decode(&extra); err != io.EOF {
+        return mountPayload{}, &actionError{code: errInvalidPayload, message: "payload must contain exactly one JSON object"}
+    }
+    if err := validateMountPayload(payload); err != nil { return mountPayload{}, err }
+    return payload, nil
+}
+
+func validateMountPayload(payload mountPayload) error {
+    if payload.Device == "" || len(payload.Device) > maxDevicePathLength {
+        return &actionError{code: errInvalidPayload, message: "device is required and must be at most 256 characters"}
+    }
+    if !strings.HasPrefix(payload.Device, "/dev/disk/by-id/usb-") {
+        return &actionError{code: errForbidden, message: "device must be a USB persistent device path"}
+    }
+    if strings.ContainsAny(payload.Device, "\x00\r\n") {
+        return &actionError{code: errInvalidPayload, message: "device contains forbidden characters"}
+    }
+    if !validMountName(payload.MountName) {
+        return &actionError{code: errInvalidPayload, message: "mountName is invalid"}
+    }
+    if _, ok := allowedMountFilesystems[payload.Filesystem]; !ok {
+        return &actionError{code: errForbidden, message: "filesystem is not allowed"}
+    }
+    return nil
+}
+
+func validMountName(name string) bool {
+    if name == "" || len(name) > maxMountNameLength || name == "." || name == ".." { return false }
+    for _, r := range name {
+        if r > unicode.MaxASCII || !(unicode.IsLetter(r) || unicode.IsDigit(r) || r == '.' || r == '_' || r == '-') {
+            return false
+        }
+    }
+    return true
+}
+
+func handleMount(client mountWorkerClient) ActionHandler {
+    return func(ctx context.Context, request Request) (map[string]any, error) {
+        payload, err := decodeMountPayload(request.Payload)
+        if err != nil {
+            return nil, err
+        }
+        return client.Mount(ctx, mountWorkerRequest{
+            Version: mountWorkerProtocolVersion,
+            RequestID: request.RequestID,
+            Action: mountWorkerActionMount,
+            Device: payload.Device,
+            MountName: payload.MountName,
+            FileSystem: payload.Filesystem,
+        })
+    }
+}
+
+type actionError struct { code string; message string }
 func (e *actionError) Error() string { return e.message }
-
-func buildServiceRestartCommand(service string) (string, []string) {
-	return systemctlPath, []string{"restart", service}
-}
-
+func buildServiceRestartCommand(service string) (string, []string) { return systemctlPath, []string{"restart", service} }
 const systemctlPath = "/usr/bin/systemctl"

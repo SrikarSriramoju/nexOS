@@ -1,114 +1,212 @@
 # NexOS Agent systemd Installation
 
-This document describes the Stage 2D host installation boundary for `nexos-agent`.
+This document describes the host installation boundary for `nexos-agent` and
+the Stage 4 mount-worker peer identity.
 
 ## Security boundary
 
-Production layout:
+Production topology:
 
 ```text
-Spring Boot (unprivileged)
+Spring Boot (nexos-backend, unprivileged)
         |
         | AF_UNIX /run/nexos-agent.sock
-        | socket: root:nexos-agent-clients, mode 0660
         v
-nexos-agent.service
+nexos-agent.service (root)
         |
-        | User=root
+        | AF_UNIX /run/nexos-mount-proxy.sock
         v
-Linux privileged operations
+nexos-mount-proxy.service (nexos-agent)
+        |
+        | AF_UNIX /run/nexos-mount-worker.sock
+        v
+nexos-mount-worker.service (root + CAP_SYS_ADMIN)
+        |
+        v
+Linux host
 ```
 
-The agent must not expose a TCP listener or become an arbitrary root shell.
+The agent and mount worker must never expose a TCP listener or become an
+unrestricted root shell.
 
 ## Prerequisites
 
-The service expects a dedicated client group:
+Create the socket client group when it does not already exist:
 
 ```bash
 sudo groupadd --system nexos-agent-clients
 ```
 
-If the group already exists, the command can be skipped.
-
-Add the future Spring Boot service account to this group only after the
-Spring Boot AgentClient identity is finalized:
+Create the dedicated non-root `nexos-agent` identity used by the mount-worker
+peer-authentication gate:
 
 ```bash
-sudo usermod -aG nexos-agent-clients <spring-boot-user>
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin nexos-agent
 ```
 
-Do not add broad interactive users to this group merely for convenience.
-Membership grants access to the privileged agent socket.
+These commands are idempotent in intent: skip them when the account/group
+already exists.
 
-## Install the binary
+The Spring Boot service account must be a separate identity, such as
+`nexos-backend`, and must be the only application identity granted access to
+the agent socket:
 
-Build from the repository's `agent/` directory:
+```bash
+sudo usermod -aG nexos-agent-clients nexos-backend
+```
+
+Do not add interactive users to `nexos-agent-clients`.
+
+## Install binaries
+
+From `agent/`:
 
 ```bash
 go build -o nexos-agent .
+go build -o nexos-mount-worker ./cmd/nexos-mount-worker
+go build -o nexos-mount-proxy ./cmd/nexos-mount-proxy
 ```
 
-Install the fixed production path:
+Install:
 
 ```bash
 sudo install -o root -g root -m 0755 nexos-agent /usr/local/bin/nexos-agent
+sudo install -o root -g root -m 0755 nexos-mount-worker /usr/local/bin/nexos-mount-worker
+sudo install -o root -g root -m 0755 nexos-mount-proxy /usr/local/bin/nexos-mount-proxy
 ```
 
-## Install the unit
+## Install systemd units
 
 From the repository root:
 
 ```bash
 sudo install -o root -g root -m 0644 agent/systemd/nexos-agent.service /etc/systemd/system/nexos-agent.service
+sudo install -o root -g root -m 0644 agent/systemd/nexos-mount-proxy.service /etc/systemd/system/nexos-mount-proxy.service
+sudo install -o root -g root -m 0644 agent/systemd/nexos-mount-proxy.socket /etc/systemd/system/nexos-mount-proxy.socket
+sudo install -o root -g root -m 0644 agent/systemd/nexos-mount-worker.service /etc/systemd/system/nexos-mount-worker.service
+sudo install -o root -g root -m 0644 agent/systemd/nexos-mount-worker.socket /etc/systemd/system/nexos-mount-worker.socket
 sudo systemctl daemon-reload
+sudo systemctl enable --now nexos-mount-worker.socket
+sudo systemctl enable --now nexos-mount-proxy.socket
+sudo systemctl enable --now nexos-mount-proxy.service
 ```
 
-Before enabling the service, inspect the unit:
+Validate the units before starting them:
 
 ```bash
-systemd-analyze verify /etc/systemd/system/nexos-agent.service
+sudo systemd-analyze verify /etc/systemd/system/nexos-agent.service
+sudo systemd-analyze verify /etc/systemd/system/nexos-mount-proxy.service
+sudo systemd-analyze verify /etc/systemd/system/nexos-mount-proxy.socket
+sudo systemd-analyze verify /etc/systemd/system/nexos-mount-worker.service
+sudo systemd-analyze verify /etc/systemd/system/nexos-mount-worker.socket
 ```
 
-## Runtime verification
+## Agent runtime
 
-Start the service only in a controlled test environment first:
+The agent service is root because it owns the privileged boundary and validates
+the calling `nexos-backend` OS identity with `SO_PEERCRED`:
 
 ```bash
-sudo systemctl start nexos-agent.service
+sudo systemctl enable --now nexos-agent.service
 sudo systemctl status nexos-agent.service --no-pager
 ```
 
-The agent creates `/run/nexos-agent.sock`, sets mode `0660`, and resolves/chowns the socket to the configured `nexos-agent-clients` group before accepting connections. Socket ownership is performed inside the root agent process rather than through a separate `ExecStartPost`, avoiding a startup race between socket creation and systemd post-start commands.
-
-Check the socket boundary:
+Expected agent socket:
 
 ```bash
 sudo stat -c '%A %U:%G %n' /run/nexos-agent.sock
-sudo ss -xl | grep nexos-agent.sock
 ```
 
-Expected socket permissions are `root:nexos-agent-clients` with mode `0660`.
-
-Verify that the agent has no TCP listener. The service also uses
-`PrivateNetwork=yes` and `RestrictAddressFamilies=AF_UNIX`.
-
-## Audit log
-
-The systemd `StateDirectory=nexos-agent` provides `/var/lib/nexos-agent`.
-The default audit file is:
+Expected:
 
 ```text
-/var/lib/nexos-agent/audit.jsonl
+root:nexos-agent-clients
+0660
 ```
 
-Expected file mode is `0600`.
+## Mount-worker runtime
 
-## Development note
+The mount worker intentionally remains root because mounting a host filesystem
+requires `CAP_SYS_ADMIN`. Its trusted peer is **not root**. The worker checks
+the connecting process UID against the dedicated `nexos-agent` account using
+Linux `SO_PEERCRED`.
 
-peer identity gate for privileged requests. Do not treat this environment
-variable as the final production authorization mechanism. The production
-boundary will be finalized together with the Spring Boot AgentClient and
-systemd service identity in a later Stage 2D/2E hardening step.
+The service unit therefore uses:
 
-The current unit does not set this variable automatically.
+```text
+User=root
+Group=root
+CapabilityBoundingSet=CAP_SYS_ADMIN
+PrivateMounts=no
+RestrictAddressFamilies=AF_UNIX
+--allowed-peer-user=nexos-agent
+```
+
+The agent-to-proxy socket is root-owned and mode 0600:
+
+```text
+owner: root
+group: root
+mode: 0600
+path: /run/nexos-mount-proxy.sock
+```
+
+The worker socket is owned by the dedicated proxy identity and mode 0600:
+
+```text
+owner: nexos-agent
+group: nexos-agent
+mode: 0600
+path: /run/nexos-mount-worker.sock
+```
+
+Start it only after the `nexos-agent` identity exists:
+
+```bash
+sudo systemctl enable --now nexos-mount-worker.socket
+sudo systemctl enable --now nexos-mount-proxy.socket
+sudo systemctl enable --now nexos-mount-proxy.service
+sudo systemctl status nexos-mount-proxy.service --no-pager
+sudo systemctl status nexos-mount-proxy.socket --no-pager
+sudo systemctl status nexos-mount-worker.socket --no-pager
+sudo systemctl status nexos-mount-worker.service --no-pager
+```
+
+Confirm:
+
+```bash
+id nexos-agent
+sudo systemctl show nexos-agent.service -p User -p Group
+sudo systemctl show nexos-mount-worker.service -p User -p Group -p CapabilityBoundingSet
+sudo stat -c '%A %U:%G %n' /run/nexos-mount-worker.sock
+```
+
+## Namespace requirement
+
+The mount worker must stay in the host mount namespace so that successful
+mounts are visible to the host.
+
+Do not add `PrivateMounts=yes` or namespace/isolation directives that cause the
+worker to receive a separate mount namespace. Do not use `nsenter` or
+`setns` as a workaround.
+
+## Verification boundary
+
+Before declaring Stage 4B verified, prove all of the following on the host:
+
+1. `nexos-agent.service` runs with the intended application peer boundary.
+2. `nexos-mount-worker.service` runs as root with only `CAP_SYS_ADMIN` in its
+   capability bounding set.
+3. The worker socket is AF_UNIX-only and has the expected
+   `nexos-agent:nexos-agent` 0600 boundary.
+4. The root `nexos-agent` can reach only the root-owned proxy socket.
+5. The proxy runs as the dedicated `nexos-agent` identity and is the only worker peer.
+6. A non-trusted caller is rejected by `SO_PEERCRED`.
+7. A physical USB filesystem is mounted read-only and is visible in the host
+   mount namespace.
+8. A host write attempt fails with a read-only filesystem error.
+9. The mount is cleanly removed and the target directory is cleaned up.
+
+The standalone worker implementation was previously verified with a temporary
+root peer configuration. That is historical evidence only; it is not the final
+Stage 4B integration gate.
