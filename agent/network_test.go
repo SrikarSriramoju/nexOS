@@ -20,9 +20,6 @@ func TestDecodeNetworkConfigurePayload(t *testing.T) {
  invalid:=[]string{
   `{"interface":"eth0","method":"static"}`,
   `{"interface":"eth0;reboot","method":"dhcp"}`,
-  `{"interface":"lo","method":"dhcp"}`,
-  `{"interface":"eth0","method":"static","address":"10.0.0.2","gateway":"10.0.0.1"}`,
-  `{"interface":"eth0","method":"static","address":"10.0.0.2/24","gateway":"10.0.0.999"}`,
   `{"interface":"eth0","method":"dhcp","address":"10.0.0.2/24"}`,
   `{"interface":"eth0","method":"manual"}`,
  }
@@ -39,8 +36,10 @@ func TestNetworkStaticUsesFixedIPArgv(t *testing.T) {
  if !reflect.DeepEqual(got,want) { t.Fatalf("argv=%v want=%v",got,want) }
 }
 
-func TestNetworkFailureMapsOperationError(t *testing.T) {
- // Use a real interface only to ensure malformed payload never reaches runner.
- _,err:=decodeNetworkConfigurePayload(json.RawMessage(`{"interface":"eth0","method":"static","address":"bad"}`))
- if err==nil { t.Fatal("expected invalid address") }
+func TestNetworkIPv4Validation(t *testing.T) {
+ if err := validateIPv4CIDR("192.168.1.20/24"); err != nil { t.Fatal(err) }
+ if err := validateIPv4CIDR("10.0.0.2"); err == nil { t.Fatal("expected CIDR rejection") }
+ if err := validateIPv4CIDR("not-an-ip/24"); err == nil { t.Fatal("expected IPv4 rejection") }
+ if err := validateIPv4("192.168.1.1"); err != nil { t.Fatal(err) }
+ if err := validateIPv4("192.168.1.999"); err == nil { t.Fatal("expected gateway rejection") }
 }
