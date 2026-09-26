@@ -1,6 +1,8 @@
 package com.nexos.storage;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nexos.agent.AgentException;
 import com.nexos.agent.AgentUnavailableException;
 import org.springframework.http.HttpStatus;
@@ -14,9 +16,11 @@ import java.util.Map;
 @RequestMapping("/api/storage")
 public class StorageController {
     private final StorageService storageService;
+    private final ObjectMapper objectMapper;
 
-    public StorageController(StorageService storageService) {
+    public StorageController(StorageService storageService, ObjectMapper objectMapper) {
         this.storageService = storageService;
+        this.objectMapper = objectMapper;
     }
 
     @PostMapping("/unmount")
@@ -24,7 +28,7 @@ public class StorageController {
     public ResponseEntity<?> unmount(@RequestBody MountRequest request) {
         try {
             JsonNode data = storageService.unmount(request.device(), request.mountName(), request.filesystem());
-            return ResponseEntity.ok(data);
+            return ResponseEntity.ok(toResponseMap(data));
         } catch (AgentUnavailableException e) {
             return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(Map.of("error", "storage operations temporarily unavailable"));
         } catch (AgentException e) {
@@ -42,7 +46,7 @@ public class StorageController {
                     request.device(),
                     request.mountName(),
                     request.filesystem());
-            return ResponseEntity.ok(data);
+            return ResponseEntity.ok(toResponseMap(data));
         } catch (AgentUnavailableException e) {
             return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
                     .body(Map.of("error", "storage operations temporarily unavailable"));
@@ -58,6 +62,13 @@ public class StorageController {
             return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
                     .body(Map.of("error", "storage operation failed"));
         }
+    }
+
+    private Map<String, Object> toResponseMap(JsonNode data) {
+        if (data == null || !data.isObject()) {
+            throw new AgentException("agent returned invalid storage response");
+        }
+        return objectMapper.convertValue(data, new TypeReference<Map<String, Object>>() {});
     }
 
     public record MountRequest(String device, String mountName, String filesystem) {}
