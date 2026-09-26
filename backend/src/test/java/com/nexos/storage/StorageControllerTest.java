@@ -26,7 +26,7 @@ class StorageControllerTest {
 
     @Test
     void successfulMountReturnsAgentData() {
-        StorageController controller = new StorageController(storageService);
+        StorageController controller = controller();
         var data = mapper.createObjectNode().put("mounted", true);
         when(storageService.mount("/dev/disk/by-id/usb-test", "usb-test", "vfat")).thenReturn(data);
 
@@ -39,7 +39,7 @@ class StorageControllerTest {
 
     @Test
     void unavailableAgentReturnsBadGateway() {
-        StorageController controller = new StorageController(storageService);
+        StorageController controller = controller();
         when(storageService.mount("/dev/disk/by-id/usb-test", "usb-test", "vfat"))
                 .thenThrow(new AgentUnavailableException("nexos-agent is unavailable"));
 
@@ -52,7 +52,7 @@ class StorageControllerTest {
 
     @Test
     void forbiddenMountReturnsForbidden() {
-        StorageController controller = new StorageController(storageService);
+        StorageController controller = controller();
         when(storageService.mount("/dev/disk/by-id/usb-test", "usb-test", "vfat"))
                 .thenThrow(new AgentException("agent error [FORBIDDEN]: mount is not allowed"));
 
@@ -65,7 +65,7 @@ class StorageControllerTest {
 
     @Test
     void invalidMountRequestReturnsBadRequest() {
-        StorageController controller = new StorageController(storageService);
+        StorageController controller = controller();
         when(storageService.mount(eq("/dev/disk/by-id/usb-test"), eq("usb-test"), eq("vfat")))
                 .thenThrow(new AgentException("agent error [INVALID_REQUEST]: invalid request"));
 
@@ -78,7 +78,7 @@ class StorageControllerTest {
 
     @Test
     void successfulUnmountReturnsAgentData() {
-        StorageController controller = new StorageController(storageService);
+        StorageController controller = controller();
         var data = mapper.createObjectNode().put("mounted", false);
         when(storageService.unmount("/dev/disk/by-id/usb-test", "usb-test", "vfat")).thenReturn(data);
         var response = controller.unmount(new StorageController.MountRequest("/dev/disk/by-id/usb-test", "usb-test", "vfat"));
