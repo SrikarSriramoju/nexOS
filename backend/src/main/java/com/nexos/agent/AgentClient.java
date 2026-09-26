@@ -66,6 +66,18 @@ public class AgentClient {
         return call("unmount", userId, role, payload, MOUNT_TIMEOUT);
     }
 
+    public JsonNode reboot(String userId, String role) {
+        if (userId == null || userId.isBlank()) throw new IllegalArgumentException("userId is required");
+        if (role == null || role.isBlank()) throw new IllegalArgumentException("role is required");
+        return call("system.reboot", userId, role, objectMapper.createObjectNode(), MOUNT_TIMEOUT);
+    }
+
+    public JsonNode shutdown(String userId, String role) {
+        if (userId == null || userId.isBlank()) throw new IllegalArgumentException("userId is required");
+        if (role == null || role.isBlank()) throw new IllegalArgumentException("role is required");
+        return call("system.shutdown", userId, role, objectMapper.createObjectNode(), MOUNT_TIMEOUT);
+    }
+
     public JsonNode mount(String userId, String role, String device, String mountName, String filesystem) {
         if (userId == null || userId.isBlank()) {
             throw new IllegalArgumentException("userId is required");
