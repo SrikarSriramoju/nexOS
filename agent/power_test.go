@@ -39,6 +39,24 @@ func TestSystemPowerUsesFixedShutdownArgv(t *testing.T) {
     if len(r.args) != 1 || r.args[0] != "poweroff" { t.Fatalf("argv=%v", r.args) }
 }
 
+func TestSystemPowerRejectsPayloadFields(t *testing.T) {
+    r := &recordingPowerRunner{}
+    handler := handleSystemPower(r, "reboot")
+
+    _, err := handler(context.Background(), Request{Payload: []byte(`{"delay":10}`)})
+    if err == nil { t.Fatal("expected payload rejection") }
+    if actionErr, ok := err.(*actionError); !ok || actionErr.code != errInvalidPayload {
+        t.Fatalf("unexpected error: %#v", err)
+    }
+    if r.name != "" { t.Fatal("command should not execute after payload rejection") }
+}
+
+func TestSystemPowerRejectsMalformedPayload(t *testing.T) {
+    if err := validateSystemPowerPayload([]byte(`{"delay"`)); err == nil {
+        t.Fatal("expected malformed payload rejection")
+    }
+}
+
 func TestSystemPowerRejectsRunnerFailure(t *testing.T) {
     r := &recordingPowerRunner{err: context.Canceled}
     handler := handleSystemPower(r, "reboot")
