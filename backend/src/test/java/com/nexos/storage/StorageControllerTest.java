@@ -80,3 +80,4 @@ class StorageControllerTest {
         assertEquals("hasRole('ADMIN')", annotation.value());
     }
 }
+
