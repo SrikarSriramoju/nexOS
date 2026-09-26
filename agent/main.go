@@ -246,7 +246,7 @@ func handleConnection(conn net.Conn, registry *ActionRegistry, audit *AuditLogge
 }
 
 func contextForAction(action string) (context.Context, context.CancelFunc) {
-	if action == actionServiceRestart || action == actionMount {
+	if action == actionServiceRestart || action == actionMount || action == actionUnmount {
 		return context.WithTimeout(context.Background(), 20*time.Second)
 	}
 	return context.WithCancel(context.Background())
@@ -303,6 +303,13 @@ func auditTarget(request Request) string {
 	}
 	if request.Action == actionMount {
 		var payload mountPayload
+		if err := json.Unmarshal(request.Payload, &payload); err != nil || !validMountName(payload.MountName) {
+			return ""
+		}
+		return filepath.Join("/DATA/nexos-mounts", payload.MountName)
+	}
+	if request.Action == actionUnmount {
+		var payload unmountPayload
 		if err := json.Unmarshal(request.Payload, &payload); err != nil || !validMountName(payload.MountName) {
 			return ""
 		}
