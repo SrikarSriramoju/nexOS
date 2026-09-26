@@ -151,6 +151,11 @@ func (f *fakeMountWorkerClient) Mount(ctx context.Context, request mountWorkerRe
     if f.err != nil { return nil, f.err }
     return f.data, nil
 }
+func (f *fakeMountWorkerClient) Unmount(ctx context.Context, request mountWorkerRequest) (map[string]any, error) {
+    f.request = request
+    if f.err != nil { return nil, f.err }
+    return f.data, nil
+}
 
 func TestMountHandlerForwardsOnlyValidatedPayload(t *testing.T) {
     client := &fakeMountWorkerClient{data: map[string]any{"mounted": true, "readOnly": true}}
@@ -185,3 +190,14 @@ func TestMountHandlerPropagatesWorkerFailure(t *testing.T) {
     if err != workerErr { t.Fatalf("error=%v, want worker error", err) }
 }
 
+
+func TestUnmountHandlerForwardsOnlyValidatedPayload(t *testing.T) {
+    client := &fakeMountWorkerClient{data: map[string]any{"mounted": false}}
+    registry := NewActionRegistryWithDependencies(&fakeCommandRunner{}, client)
+    handler, ok := registry.Handler(actionUnmount)
+    if !ok { t.Fatal("unmount handler not registered") }
+    _, err := handler(context.Background(), Request{Version:"v1", RequestID:"unmount-1", Payload:json.RawMessage(`{"device":"/dev/disk/by-id/usb-Test-1","mountName":"usb-test","filesystem":"ext4"}`)})
+    if err != nil { t.Fatal(err) }
+    want := mountWorkerRequest{Version:mountWorkerProtocolVersion,RequestID:"unmount-1",Action:mountWorkerActionUnmount,Device:"/dev/disk/by-id/usb-Test-1",MountName:"usb-test",FileSystem:"ext4"}
+    if !reflect.DeepEqual(client.request,want) { t.Fatalf("worker request=%#v, want %#v",client.request,want) }
+}
