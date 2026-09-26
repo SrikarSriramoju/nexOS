@@ -21,4 +21,5 @@ const (
 	actionServiceRestart = "service.restart"
 	actionMount           = "mount"
 	actionUnmount         = "unmount"
+\tactionNetworkConfigure = "network.configure"
 )
