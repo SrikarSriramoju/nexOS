@@ -29,6 +29,11 @@ public class AgentOperationsService {
         return agentClient.unmount(user.getUsername(), toAgentRole(user.getRole()), device, mountName, filesystem);
     }
 
+    public JsonNode configureNetwork(String interfaceName, String method, String address, String gateway, Boolean up) {
+        User user = authenticatedUser();
+        return agentClient.configureNetwork(user.getUsername(), toAgentRole(user.getRole()), interfaceName, method, address, gateway, up);
+    }
+
     public JsonNode mount(String device, String mountName, String filesystem) {
         User user = authenticatedUser();
         return agentClient.mount(user.getUsername(), toAgentRole(user.getRole()), device, mountName, filesystem);
