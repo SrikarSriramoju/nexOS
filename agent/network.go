@@ -27,7 +27,7 @@ func performNetworkConfigure(ctx context.Context, runner commandRunner, p networ
 		if p.Up == nil || *p.Up { if err := runNetworkCommand(ctx, runner, "link", "set", "dev", p.Interface, "up"); err != nil { return nil, err } } else { if err := runNetworkCommand(ctx, runner, "link", "set", "dev", p.Interface, "down"); err != nil { return nil, err } }
 	case "dhcp":
 		if err := runNetworkCommand(ctx, runner, "link", "set", "dev", p.Interface, "up"); err != nil { return nil, err }
-		if err := runNetworkCommand(ctx, runner, "-r", p.Interface); err != nil { return nil, err }
+		if err := runDHCPRelease(ctx, runner, p.Interface); err != nil { return nil, err }
 		if err := runDHCPCommand(ctx, runner, p.Interface); err != nil { return nil, err }
 	}
 	return map[string]any{"interface": p.Interface, "method": p.Method, "configured": true}, nil
@@ -37,6 +37,14 @@ func runNetworkCommand(ctx context.Context, runner commandRunner, args ...string
 	if err := runner.Run(ctx, ipCommand, args...); err != nil {
 		if ctx.Err() != nil { return &actionError{code: errTimeout, message: "network operation timed out"} }
 		return &actionError{code: errOperationFailed, message: "network operation failed"}
+	}
+	return nil
+}
+
+func runDHCPRelease(ctx context.Context, runner commandRunner, iface string) error {
+	if err := runner.Run(ctx, dhcpCommand, "-r", iface); err != nil {
+		if ctx.Err() != nil { return &actionError{code: errTimeout, message: "DHCP release timed out"} }
+		return &actionError{code: errOperationFailed, message: "DHCP release failed"}
 	}
 	return nil
 }
