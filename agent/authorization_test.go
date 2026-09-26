@@ -93,3 +93,18 @@ func TestAuthorizeServiceRestartInvalidRoleRejected(t *testing.T) {
 		t.Fatalf("expected UNAUTHORIZED, got %v", err)
 	}
 }
+
+
+func TestAuthorizeSystemPowerRequiresAdminAndTrustedPeer(t *testing.T) {
+    for _, action := range []string{actionSystemReboot, actionSystemShutdown} {
+        if err := authorizeAction(Request{UserID: "operator", Role: string(RoleOperator), Action: action}); err == nil {
+            t.Fatalf("operator was allowed for %s", action)
+        }
+        if err := authorizeActionWithPeer(Request{UserID: "admin", Role: string(RoleAdmin), Action: action}, PeerCredentials{UID: 2000}, 1000); err == nil {
+            t.Fatalf("untrusted peer was allowed for %s", action)
+        }
+        if err := authorizeActionWithPeer(Request{UserID: "admin", Role: string(RoleAdmin), Action: action}, PeerCredentials{UID: 1000}, 1000); err != nil {
+            t.Fatalf("trusted admin was rejected for %s: %v", action, err)
+        }
+    }
+}
