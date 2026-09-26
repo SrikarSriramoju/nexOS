@@ -28,6 +28,8 @@ func NewActionRegistryWithDependencies(runner commandRunner, mountClient mountWo
         actionServiceRestart: handleServiceRestart(runner),
         actionMount: handleMount(mountClient),
         actionUnmount: handleUnmount(mountClient),
+        actionSystemReboot: handleSystemPower(runner, "reboot"),
+        actionSystemShutdown: handleSystemPower(runner, "poweroff"),
     }}
 }
 
@@ -189,4 +191,43 @@ func handleUnmount(client mountWorkerClient) ActionHandler {
   p,err:=decodeUnmountPayload(request.Payload);if err!=nil{return nil,err}
   return client.Unmount(ctx,mountWorkerRequest{Version:mountWorkerProtocolVersion,RequestID:request.RequestID,Action:mountWorkerActionUnmount,Device:p.Device,MountName:p.MountName,FileSystem:p.Filesystem})
  }
+}
+
+
+const systemPowerCommand = "/usr/bin/systemctl"
+
+func validateSystemPowerPayload(raw json.RawMessage) error {
+    trimmed := bytes.TrimSpace(raw)
+    if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) || bytes.Equal(trimmed, []byte("{}")) {
+        return nil
+    }
+    decoder := json.NewDecoder(bytes.NewReader(trimmed))
+    decoder.DisallowUnknownFields()
+    var payload map[string]any
+    if err := decoder.Decode(&payload); err != nil {
+        return &actionError{code: errInvalidPayload, message: "power operation payload must be an empty JSON object"}
+    }
+    var extra any
+    if err := decoder.Decode(&extra); err != io.EOF {
+        return &actionError{code: errInvalidPayload, message: "power operation payload must contain exactly one JSON object"}
+    }
+    if len(payload) != 0 {
+        return &actionError{code: errInvalidPayload, message: "power operation does not accept payload fields"}
+    }
+    return nil
+}
+
+func handleSystemPower(runner commandRunner, operation string) ActionHandler {
+    return func(ctx context.Context, request Request) (map[string]any, error) {
+        if err := validateSystemPowerPayload(request.Payload); err != nil {
+            return nil, err
+        }
+        if err := runner.Run(ctx, systemPowerCommand, operation); err != nil {
+            if ctx.Err() != nil {
+                return nil, &actionError{code: errTimeout, message: "system power operation timed out"}
+            }
+            return nil, &actionError{code: errOperationFailed, message: "system power operation failed"}
+        }
+        return map[string]any{"operation": operation, "accepted": true}, nil
+    }
 }
