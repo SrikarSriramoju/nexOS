@@ -31,7 +31,6 @@ func TestDecodeNetworkConfigurePayload(t *testing.T) {
 
 func TestNetworkStaticUsesFixedIPArgv(t *testing.T) {
  // Decoder and command construction are tested separately; execution is never a shell command.
- r:=&immediateCommandRunner{}
  p:=networkConfigurePayload{Interface:"eth0",Method:"static",Address:"192.168.1.20/24",Gateway:"192.168.1.1"}
  // Do not execute against the host in unit tests; verify fixed executable and argument shape directly.
  if ipCommand!="/usr/sbin/ip" { t.Fatal("unexpected ip command path") }
