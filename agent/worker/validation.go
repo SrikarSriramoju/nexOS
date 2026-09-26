@@ -50,3 +50,30 @@ func ValidateRequest(req *MountRequest) *ErrorCode {
 
 	return nil
 }
+
+func ValidateUnmountRequest(req *UnmountRequest) *ErrorCode {
+	if len(req.Version) == 0 || len(req.Version) > 16 {
+		return NewErrorCode(ErrInvalidRequest, "invalid version length")
+	}
+	if req.Version != ProtocolVersion {
+		return NewErrorCode(ErrInvalidRequest, "unsupported version")
+	}
+	if len(req.RequestID) == 0 || len(req.RequestID) > 128 {
+		return NewErrorCode(ErrInvalidRequest, "invalid requestId length")
+	}
+	if req.Action != ActionUnmount {
+		return NewErrorCode(ErrInvalidRequest, "unsupported action")
+	}
+	if len(req.Device) == 0 || len(req.Device) > 256 || !strings.HasPrefix(req.Device, "/dev/disk/by-id/usb-") {
+		return NewErrorCode(ErrForbidden, "invalid device prefix")
+	}
+	if len(req.MountName) == 0 || len(req.MountName) > 64 || req.MountName == "." || req.MountName == ".." || !mountNameRegex.MatchString(req.MountName) {
+		return NewErrorCode(ErrForbidden, "invalid mountName")
+	}
+	switch req.FileSystem {
+	case "ext4", "vfat", "exfat", "ntfs3":
+		return nil
+	default:
+		return NewErrorCode(ErrForbidden, "unsupported filesystem")
+	}
+}

@@ -27,6 +27,7 @@ func NewActionRegistryWithDependencies(runner commandRunner, mountClient mountWo
         actionPing: handlePing,
         actionServiceRestart: handleServiceRestart(runner),
         actionMount: handleMount(mountClient),
+        actionUnmount: handleUnmount(mountClient),
     }}
 }
 
@@ -83,6 +84,8 @@ func handleServiceRestart(runner commandRunner) ActionHandler {
         return map[string]any{"service": service, "restarted": true}, nil
     }
 }
+
+type unmountPayload struct { Device string `json:"device"`; MountName string `json:"mountName"`; Filesystem string `json:"filesystem"` }
 
 type mountPayload struct {
     Device     string `json:"device"`
@@ -170,3 +173,20 @@ type actionError struct { code string; message string }
 func (e *actionError) Error() string { return e.message }
 func buildServiceRestartCommand(service string) (string, []string) { return systemctlPath, []string{"restart", service} }
 const systemctlPath = "/usr/bin/systemctl"
+
+func decodeUnmountPayload(raw json.RawMessage) (unmountPayload, error) {
+ trimmed:=bytes.TrimSpace(raw); if len(trimmed)==0||bytes.Equal(trimmed,[]byte("null")) { return unmountPayload{},&actionError{code:errInvalidPayload,message:"payload must be a JSON object"} }
+ decoder:=json.NewDecoder(bytes.NewReader(trimmed)); decoder.DisallowUnknownFields(); var p unmountPayload
+ if err:=decoder.Decode(&p);err!=nil{return p,&actionError{code:errInvalidPayload,message:"payload must contain only device, mountName and filesystem"}}
+ var extra any; if err:=decoder.Decode(&extra);err!=io.EOF{return p,&actionError{code:errInvalidPayload,message:"payload must contain exactly one JSON object"}}
+ if p.Device==""||len(p.Device)>maxDevicePathLength||!strings.HasPrefix(p.Device,"/dev/disk/by-id/usb-"){return p,&actionError{code:errForbidden,message:"device must be a USB persistent device path"}}
+ if !validMountName(p.MountName){return p,&actionError{code:errInvalidPayload,message:"mountName is invalid"}}
+ if _,ok:=allowedMountFilesystems[p.Filesystem];!ok{return p,&actionError{code:errForbidden,message:"filesystem is not allowed"}}
+ return p,nil
+}
+func handleUnmount(client mountWorkerClient) ActionHandler {
+ return func(ctx context.Context, request Request)(map[string]any,error){
+  p,err:=decodeUnmountPayload(request.Payload);if err!=nil{return nil,err}
+  return client.Unmount(ctx,mountWorkerRequest{Version:mountWorkerProtocolVersion,RequestID:request.RequestID,Action:mountWorkerActionUnmount,Device:p.Device,MountName:p.MountName,FileSystem:p.Filesystem})
+ }
+}

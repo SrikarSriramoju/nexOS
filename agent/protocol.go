@@ -19,5 +19,6 @@ const (
 const (
 	actionPing           = "ping"
 	actionServiceRestart = "service.restart"
-	actionMount = "mount"
+	actionMount           = "mount"
+	actionUnmount         = "unmount"
 )
