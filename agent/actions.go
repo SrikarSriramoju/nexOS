@@ -7,6 +7,7 @@ import (
     "io"
     "os/exec"
     "strings"
+    "unicode"
 )
 
 type ActionHandler func(ctx context.Context, request Request) (map[string]any, error)
