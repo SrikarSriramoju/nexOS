@@ -198,7 +198,10 @@ const systemPowerCommand = "/usr/bin/systemctl"
 
 func validateSystemPowerPayload(raw json.RawMessage) error {
     trimmed := bytes.TrimSpace(raw)
-    if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) || bytes.Equal(trimmed, []byte("{}")) {
+    if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+        return &actionError{code: errInvalidPayload, message: "power operation payload must be an empty JSON object"}
+    }
+    if bytes.Equal(trimmed, []byte("{}")) {
         return nil
     }
     decoder := json.NewDecoder(bytes.NewReader(trimmed))
