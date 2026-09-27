@@ -28,6 +28,7 @@ public class AgentClient {
     private static final int MAX_RESPONSE_BYTES = 64 * 1024;
     private static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(5);
     private static final Duration MOUNT_TIMEOUT = Duration.ofSeconds(20);
+    private static final Duration POWER_TIMEOUT = Duration.ofSeconds(20);
     private static final String DEFAULT_SOCKET = "/run/nexos-agent.sock";
 
     private final ObjectMapper objectMapper;
@@ -64,6 +65,18 @@ public class AgentClient {
         if (role == null || role.isBlank()) throw new IllegalArgumentException("role is required");
         var payload = objectMapper.createObjectNode().put("device", device).put("mountName", mountName).put("filesystem", filesystem);
         return call("unmount", userId, role, payload, MOUNT_TIMEOUT);
+    }
+
+    public JsonNode reboot(String userId, String role) {
+        if (userId == null || userId.isBlank()) throw new IllegalArgumentException("userId is required");
+        if (role == null || role.isBlank()) throw new IllegalArgumentException("role is required");
+        return call("system.reboot", userId, role, objectMapper.createObjectNode(), POWER_TIMEOUT);
+    }
+
+    public JsonNode shutdown(String userId, String role) {
+        if (userId == null || userId.isBlank()) throw new IllegalArgumentException("userId is required");
+        if (role == null || role.isBlank()) throw new IllegalArgumentException("role is required");
+        return call("system.shutdown", userId, role, objectMapper.createObjectNode(), POWER_TIMEOUT);
     }
 
     public JsonNode mount(String userId, String role, String device, String mountName, String filesystem) {

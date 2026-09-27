@@ -21,4 +21,6 @@ const (
 	actionServiceRestart = "service.restart"
 	actionMount           = "mount"
 	actionUnmount         = "unmount"
+	actionSystemReboot  = "system.reboot"
+	actionSystemShutdown = "system.shutdown"
 )
