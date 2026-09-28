@@ -15,20 +15,23 @@ type ActionHandler func(ctx context.Context, request Request) (map[string]any, e
 type ActionRegistry struct { handlers map[string]ActionHandler }
 
 func NewActionRegistry() *ActionRegistry {
-    return NewActionRegistryWithDependencies(execCommandRunner{}, newMountWorkerClient())
+    return NewActionRegistryWithDependencies(execCommandRunner{}, newMountWorkerClient(), newNetworkWorkerClient())
 }
 
 func NewActionRegistryWithRunner(runner commandRunner) *ActionRegistry {
-    return NewActionRegistryWithDependencies(runner, newMountWorkerClient())
+    return NewActionRegistryWithDependencies(runner, newMountWorkerClient(), newNetworkWorkerClient())
 }
 
-func NewActionRegistryWithDependencies(runner commandRunner, mountClient mountWorkerClient) *ActionRegistry {
+func NewActionRegistryWithDependencies(runner commandRunner, mountClient mountWorkerClient, networkClients ...networkWorkerClient) *ActionRegistry {
+    var networkClient networkWorkerClient
+    if len(networkClients) > 0 { networkClient = networkClients[0] }
+    if networkClient == nil { networkClient = newNetworkWorkerClient() }
     return &ActionRegistry{handlers: map[string]ActionHandler{
         actionPing: handlePing,
         actionServiceRestart: handleServiceRestart(runner),
         actionMount: handleMount(mountClient),
         actionUnmount: handleUnmount(mountClient),
-        actionNetworkConfigure: handleNetworkConfigure(runner),
+        actionNetworkConfigure: handleNetworkConfigure(networkClient),
     }}
 }
 
@@ -217,9 +220,9 @@ func decodeNetworkConfigurePayload(raw json.RawMessage) (networkConfigurePayload
 	return p, nil
 }
 
-func handleNetworkConfigure(runner commandRunner) ActionHandler {
+func handleNetworkConfigure(client networkWorkerClient) ActionHandler {
 	return func(ctx context.Context, request Request) (map[string]any, error) {
 		p, err := decodeNetworkConfigurePayload(request.Payload); if err != nil { return nil, err }
-		return performNetworkConfigure(ctx, runner, p)
+		return client.Configure(ctx, networkWorkerRequest{Version: networkWorkerProtocolVersion, RequestID: request.RequestID, Action: networkWorkerActionConfigure, Interface: p.Interface, Method: p.Method, Address: p.Address, Gateway: p.Gateway, Up: p.Up})
 	}
 }
