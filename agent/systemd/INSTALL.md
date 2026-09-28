@@ -216,8 +216,10 @@ Stage 4B integration gate.
 The network worker must be enabled before the network proxy:
 
 ```bash
-sudo install -m 0755 agent/cmd/nexos-network-worker/nexos-network-worker /usr/local/bin/nexos-network-worker
-sudo install -m 0755 agent/cmd/nexos-network-proxy/nexos-network-proxy /usr/local/bin/nexos-network-proxy
+cd agent
+sudo go build -o /usr/local/bin/nexos-network-worker ./cmd/nexos-network-worker
+sudo go build -o /usr/local/bin/nexos-network-proxy ./cmd/nexos-network-proxy
+cd ..
 sudo install -m 0644 agent/systemd/nexos-network-worker.service /etc/systemd/system/
 sudo install -m 0644 agent/systemd/nexos-network-worker.socket /etc/systemd/system/
 sudo install -m 0644 agent/systemd/nexos-network-proxy.service /etc/systemd/system/
