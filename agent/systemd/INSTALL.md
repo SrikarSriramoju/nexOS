@@ -210,3 +210,22 @@ Before declaring Stage 4B verified, prove all of the following on the host:
 The standalone worker implementation was previously verified with a temporary
 root peer configuration. That is historical evidence only; it is not the final
 Stage 4B integration gate.
+
+## Network worker
+
+The network worker must be enabled before the network proxy:
+
+```bash
+sudo install -m 0755 agent/cmd/nexos-network-worker/nexos-network-worker /usr/local/bin/nexos-network-worker
+sudo install -m 0755 agent/cmd/nexos-network-proxy/nexos-network-proxy /usr/local/bin/nexos-network-proxy
+sudo install -m 0644 agent/systemd/nexos-network-worker.service /etc/systemd/system/
+sudo install -m 0644 agent/systemd/nexos-network-worker.socket /etc/systemd/system/
+sudo install -m 0644 agent/systemd/nexos-network-proxy.service /etc/systemd/system/
+sudo install -m 0644 agent/systemd/nexos-network-proxy.socket /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now nexos-network-worker.socket
+sudo systemctl enable --now nexos-network-proxy.socket
+sudo systemctl enable --now nexos-network-proxy.service
+```
+
+The worker intentionally remains in the host network namespace. Do not add PrivateNetwork=yes, PrivateDevices=yes, or filesystem namespace isolation that would change the worker's view of host networking.
