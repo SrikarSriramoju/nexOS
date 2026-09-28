@@ -1,7 +1,8 @@
 package networkworker
 
 import (
- "bufio"
+ "context"
+ "fmt"
  "bytes"
  "encoding/json"
  "io"
