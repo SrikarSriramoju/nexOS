@@ -1,0 +1,12 @@
+[Unit]
+Description=NexOS Network Worker Socket
+
+[Socket]
+ListenStream=/run/nexos-network-worker.sock
+Accept=no
+SocketMode=0600
+SocketUser=nexos-agent
+SocketGroup=nexos-agent
+
+[Install]
+WantedBy=sockets.target
