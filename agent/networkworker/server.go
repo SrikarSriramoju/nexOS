@@ -8,7 +8,6 @@ import (
  "io"
  "log"
  "net"
- "os"
  "os/user"
  "strconv"
  "syscall"
