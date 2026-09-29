@@ -296,7 +296,9 @@ func writeResponse(conn net.Conn, response Response) {
 }
 
 func auditTarget(request Request) string {
-\tif request.Action == actionSystemReboot { return "reboot" }\n\tif request.Action == actionSystemShutdown { return "poweroff" }\n	if request.Action == actionServiceRestart {
+	if request.Action == actionSystemReboot { return "reboot" }
+	if request.Action == actionSystemShutdown { return "poweroff" }
+	if request.Action == actionServiceRestart {
 		var payload struct{ Service string `json:"service"` }
 		_ = json.Unmarshal(request.Payload, &payload)
 		return payload.Service
