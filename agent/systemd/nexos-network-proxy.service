@@ -1,0 +1,29 @@
+[Unit]
+Description=NexOS Network Worker Peer Proxy
+Requires=nexos-network-proxy.socket
+After=nexos-network-proxy.socket nexos-network-worker.socket
+
+[Service]
+Type=simple
+User=nexos-agent
+Group=nexos-agent
+ExecStart=/usr/local/bin/nexos-network-proxy
+Restart=on-failure
+RestartSec=2s
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=multi-user.target
