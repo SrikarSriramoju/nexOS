@@ -21,7 +21,7 @@ const (
 	actionServiceRestart = "service.restart"
 	actionMount           = "mount"
 	actionUnmount         = "unmount"
+	actionSystemReboot = "system.reboot"
 	actionSystemShutdown = "system.shutdown"
-	actionSystemReboot  = "system.reboot"
-actionNetworkConfigure = "network.configure"
+	actionNetworkConfigure = "network.configure"
 )
