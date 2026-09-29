@@ -15,21 +15,23 @@ type ActionHandler func(ctx context.Context, request Request) (map[string]any, e
 type ActionRegistry struct { handlers map[string]ActionHandler }
 
 func NewActionRegistry() *ActionRegistry {
-    return NewActionRegistryWithDependencies(execCommandRunner{}, newMountWorkerClient())
+    return NewActionRegistryWithDependencies(execCommandRunner{}, newMountWorkerClient(), newNetworkWorkerClient())
 }
 
 func NewActionRegistryWithRunner(runner commandRunner) *ActionRegistry {
-    return NewActionRegistryWithDependencies(runner, newMountWorkerClient())
+    return NewActionRegistryWithDependencies(runner, newMountWorkerClient(), newNetworkWorkerClient())
 }
 
-func NewActionRegistryWithDependencies(runner commandRunner, mountClient mountWorkerClient) *ActionRegistry {
+func NewActionRegistryWithDependencies(runner commandRunner, mountClient mountWorkerClient, networkClients ...networkWorkerClient) *ActionRegistry {
+    var networkClient networkWorkerClient
+    if len(networkClients) > 0 { networkClient = networkClients[0] }
+    if networkClient == nil { networkClient = newNetworkWorkerClient() }
     return &ActionRegistry{handlers: map[string]ActionHandler{
         actionPing: handlePing,
         actionServiceRestart: handleServiceRestart(runner),
         actionMount: handleMount(mountClient),
         actionUnmount: handleUnmount(mountClient),
-        actionSystemReboot: handleSystemPower(runner, "reboot"),
-        actionSystemShutdown: handleSystemPower(runner, "poweroff"),
+        actionNetworkConfigure: handleNetworkConfigure(networkClient),
     }}
 }
 
@@ -194,43 +196,33 @@ func handleUnmount(client mountWorkerClient) ActionHandler {
 }
 
 
-const systemPowerCommand = "/usr/bin/systemctl"
-
-func validateSystemPowerPayload(raw json.RawMessage) error {
-    trimmed := bytes.TrimSpace(raw)
-    if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-        return &actionError{code: errInvalidPayload, message: "power operation payload must be an empty JSON object"}
-    }
-    if bytes.Equal(trimmed, []byte("{}")) {
-        return nil
-    }
-    decoder := json.NewDecoder(bytes.NewReader(trimmed))
-    decoder.DisallowUnknownFields()
-    var payload map[string]any
-    if err := decoder.Decode(&payload); err != nil {
-        return &actionError{code: errInvalidPayload, message: "power operation payload must be an empty JSON object"}
-    }
-    var extra any
-    if err := decoder.Decode(&extra); err != io.EOF {
-        return &actionError{code: errInvalidPayload, message: "power operation payload must contain exactly one JSON object"}
-    }
-    if len(payload) != 0 {
-        return &actionError{code: errInvalidPayload, message: "power operation does not accept payload fields"}
-    }
-    return nil
+type networkConfigurePayload struct {
+	Interface string `json:"interface"`
+	Method string `json:"method"`
+	Address string `json:"address,omitempty"`
+	Gateway string `json:"gateway,omitempty"`
+	Up *bool `json:"up,omitempty"`
 }
 
-func handleSystemPower(runner commandRunner, operation string) ActionHandler {
-    return func(ctx context.Context, request Request) (map[string]any, error) {
-        if err := validateSystemPowerPayload(request.Payload); err != nil {
-            return nil, err
-        }
-        if err := runner.Run(ctx, systemPowerCommand, operation); err != nil {
-            if ctx.Err() != nil {
-                return nil, &actionError{code: errTimeout, message: "system power operation timed out"}
-            }
-            return nil, &actionError{code: errOperationFailed, message: "system power operation failed"}
-        }
-        return map[string]any{"operation": operation, "accepted": true}, nil
-    }
+func decodeNetworkConfigurePayload(raw json.RawMessage) (networkConfigurePayload, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) { return networkConfigurePayload{}, &actionError{code: errInvalidPayload, message: "payload must be a JSON object"} }
+	decoder := json.NewDecoder(bytes.NewReader(trimmed)); decoder.DisallowUnknownFields()
+	var p networkConfigurePayload
+	if err := decoder.Decode(&p); err != nil { return p, &actionError{code: errInvalidPayload, message: "invalid network configuration payload"} }
+	var extra any; if err := decoder.Decode(&extra); err != io.EOF { return p, &actionError{code: errInvalidPayload, message: "payload must contain exactly one JSON object"} }
+	if p.Interface == "" || len(p.Interface) > 15 || p.Interface == "." || p.Interface == ".." { return p, &actionError{code: errInvalidPayload, message: "interface is required and must be a valid Linux interface name"} }
+	for i := 0; i < len(p.Interface); i++ { c := p.Interface[i]; if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-') { return p, &actionError{code: errInvalidPayload, message: "interface contains invalid characters"} } }
+	if p.Method != "static" && p.Method != "dhcp" && p.Method != "manual" { return p, &actionError{code: errForbidden, message: "network method is not allowed"} }
+	if p.Method == "static" && p.Address == "" { return p, &actionError{code: errInvalidPayload, message: "address is required for static configuration"} }
+	if p.Method != "static" && (p.Address != "" || p.Gateway != "") { return p, &actionError{code: errInvalidPayload, message: "address and gateway are only valid for static configuration"} }
+	if p.Method == "manual" && p.Up == nil { return p, &actionError{code: errInvalidPayload, message: "up is required for manual configuration"} }
+	return p, nil
+}
+
+func handleNetworkConfigure(client networkWorkerClient) ActionHandler {
+	return func(ctx context.Context, request Request) (map[string]any, error) {
+		p, err := decodeNetworkConfigurePayload(request.Payload); if err != nil { return nil, err }
+		return client.Configure(ctx, networkWorkerRequest{Version: networkWorkerProtocolVersion, RequestID: request.RequestID, Action: networkWorkerActionConfigure, Interface: p.Interface, Method: p.Method, Address: p.Address, Gateway: p.Gateway, Up: p.Up})
+	}
 }
