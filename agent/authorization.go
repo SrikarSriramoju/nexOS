@@ -24,7 +24,7 @@ func authorizeAction(request Request) error {
 		if !isDefinedRole(request.Role) { return unauthorizedError("caller role is required for this action") }
 		if request.Role != string(RoleAdmin) && request.Role != string(RoleOperator) { return forbiddenError("caller role is not permitted for this action") }
 		return nil
-	case actionMount, actionUnmount, actionSystemReboot, actionSystemShutdown:
+	case actionMount, actionUnmount, actionNetworkConfigure:
 		if !isDefinedRole(request.Role) {
 			return unauthorizedError("caller role is required for this action")
 		}
@@ -77,5 +77,5 @@ func (e *authorizationError) Error() string { return e.message }
 func (e *authorizationError) Code() string  { return e.code }
 
 func isPrivilegedAction(action string) bool {
-	return action == actionServiceRestart || action == actionMount || action == actionUnmount || action == actionSystemReboot || action == actionSystemShutdown
+	return action == actionServiceRestart || action == actionMount || action == actionUnmount || action == actionNetworkConfigure
 }
