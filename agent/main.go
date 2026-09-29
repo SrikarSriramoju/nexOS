@@ -246,7 +246,7 @@ func handleConnection(conn net.Conn, registry *ActionRegistry, audit *AuditLogge
 }
 
 func contextForAction(action string) (context.Context, context.CancelFunc) {
-	if action == actionServiceRestart || action == actionMount || action == actionUnmount || action == actionNetworkConfigure {
+	if action == actionServiceRestart || action == actionMount || action == actionUnmount || action == actionNetworkConfigure || action == actionSystemReboot || action == actionSystemShutdown {
 		return context.WithTimeout(context.Background(), 20*time.Second)
 	}
 	return context.WithCancel(context.Background())
@@ -296,7 +296,7 @@ func writeResponse(conn net.Conn, response Response) {
 }
 
 func auditTarget(request Request) string {
-	if request.Action == actionServiceRestart {
+\tif request.Action == actionSystemReboot { return "reboot" }\n\tif request.Action == actionSystemShutdown { return "poweroff" }\n	if request.Action == actionServiceRestart {
 		var payload struct{ Service string `json:"service"` }
 		_ = json.Unmarshal(request.Payload, &payload)
 		return payload.Service
