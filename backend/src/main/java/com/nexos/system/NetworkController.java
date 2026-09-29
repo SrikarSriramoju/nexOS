@@ -5,6 +5,10 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nexos.agent.AgentException;
 import com.nexos.agent.AgentOperationsService;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -25,7 +29,7 @@ public class NetworkController {
 
     @PostMapping("/configure")
     @PreAuthorize("hasRole('ADMIN')")
-    public ResponseEntity<?> configure(@RequestBody NetworkConfigureRequest request) {
+    public ResponseEntity<?> configure(@Valid @RequestBody NetworkConfigureRequest request) {
         try {
             JsonNode data = agentOperations.configureNetwork(request.interfaceName(), request.method(), request.address(), request.gateway(), request.up());
             if (data == null || !data.isObject()) return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(Map.of("error", "invalid network response"));
@@ -46,5 +50,15 @@ public class NetworkController {
         return objectMapper.convertValue(data, new TypeReference<Map<String, Object>>() {});
     }
 
-    public record NetworkConfigureRequest(String interfaceName, String method, String address, String gateway, Boolean up) {}
+    public record NetworkConfigureRequest(
+            @NotBlank @Size(max = 15)
+            @Pattern(regexp = "[A-Za-z0-9._-]+")
+            String interfaceName,
+            @NotBlank @Pattern(regexp = "manual|static|dhcp")
+            String method,
+            @Size(max = 64)
+            String address,
+            @Size(max = 64)
+            String gateway,
+            Boolean up) {}
 }
