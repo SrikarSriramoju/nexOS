@@ -1,0 +1,12 @@
+[Unit]
+Description=NexOS Network Worker Peer Proxy Socket
+
+[Socket]
+ListenStream=/run/nexos-network-proxy.sock
+SocketMode=0600
+SocketUser=root
+SocketGroup=root
+Accept=no
+
+[Install]
+WantedBy=sockets.target
