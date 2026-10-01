@@ -138,6 +138,8 @@ func normalizeWorkerErrorCode(code string) string {
 	switch code {
 	case "INVALID_REQUEST":
 		return errInvalidRequest
+	case "INVALID_PAYLOAD":
+		return errInvalidPayload
 	case "UNAUTHORIZED":
 		return errUnauthorized
 	case "FORBIDDEN":
