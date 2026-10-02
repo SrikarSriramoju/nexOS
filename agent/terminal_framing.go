@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -73,7 +74,7 @@ func encodeTerminalFrame(frame terminalFrame) ([]byte, error) {
 
 func decodeTerminalFrame(data []byte) (terminalFrame, error) {
 	var frame terminalFrame
-	decoder := json.NewDecoder(bytesReader(data))
+	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&frame); err != nil {
 		return terminalFrame{}, fmt.Errorf("invalid terminal control frame")
@@ -86,22 +87,4 @@ func decodeTerminalFrame(data []byte) (terminalFrame, error) {
 		return terminalFrame{}, fmt.Errorf("invalid terminal control frame")
 	}
 	return frame, nil
-}
-
-func bytesReader(data []byte) io.Reader {
-	return &byteReader{data: data}
-}
-
-type byteReader struct {
-	data []byte
-	pos  int
-}
-
-func (r *byteReader) Read(p []byte) (int, error) {
-	if r.pos >= len(r.data) {
-		return 0, io.EOF
-	}
-	n := copy(p, r.data[r.pos:])
-	r.pos += n
-	return n, nil
 }
