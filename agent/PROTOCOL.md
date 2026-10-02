@@ -25,12 +25,27 @@ Stage 5 therefore uses a dedicated local Unix stream socket for terminal session
 - Terminal socket: `/run/nexos-terminal.sock`.
 - The socket is Unix-only and must never bind TCP.
 - Filesystem permissions and `SO_PEERCRED` must restrict the caller to the trusted `nexos-backend` Unix identity.
-- The terminal connection begins with a strict JSON `open` frame, then switches to a framed terminal stream for the lifetime of that session.
-- The backend remains responsible for browser authentication, the short-lived single-use WebSocket ticket, and application RBAC. The agent independently verifies the trusted OS peer and the authenticated `userId`/`role` carried in the open frame.
+- The terminal connection begins with exactly one newline-delimited UTF-8 JSON `open` object. The newline is the transport delimiter; it is not part of the JSON object. The connection then switches to the binary framed terminal stream for the lifetime of that session.
+- The open object uses the same strict unknown-field and single-object validation rules as the other agent protocols.
+- The backend remains responsible for browser authentication, the short-lived single-use WebSocket ticket, and application RBAC. The agent independently verifies the trusted OS peer and the authenticated `userId`/`role` carried in the open object.
 - Terminal input/output bytes are session-scoped; they are never interpreted as agent RPC requests or shell command strings.
+- A reconnect sends another newline-delimited `open` object containing the existing `sessionId`; the agent only permits it for the original authenticated `userId` while the session is within its 30-second reconnect grace period.
 - Session close is explicit and also occurs when the terminal stream disconnects, the PTY exits, or the agent's session limits/idle deadline are reached.
 
 The dedicated socket is a transport separation, not a second privilege boundary: all terminal authorization, resource limits, audit requirements, and non-root shell restrictions remain mandatory.
+
+### Terminal frame format
+
+After the `open` object, each terminal frame is:
+
+```text
++--------+----------------------+-------------------+
+| 1 byte | 4 bytes, big-endian | payload bytes     |
+| type   | payload length      | (max 64 KiB)      |
++--------+----------------------+-------------------+
+```
+
+Frame types are fixed by `terminal_framing.go`: `open`, `input`, `output`, `resize`, `close`, and `error`. JSON payloads carried by control frames are strict `v1` terminal frames; input/output payloads are raw terminal bytes.
 
 ## Request
 
@@ -178,33 +193,3 @@ Other names remain protocol reservations, not permission grants. They must not b
 - `network.interface`
 - `package.install`
 - `service.restart`
-- `unmount`
-- `pool.create`
-
-The external architecture maps these operations to versioned routes such as `/v1/system/reboot`; the socket protocol uses the `action` identifier without duplicating the `/v1/` route prefix.
-
-For Stage 5, `terminal.open` remains a protocol reservation. It must not be registered in the ordinary RPC `ActionRegistry`; the interactive session uses the dedicated terminal streaming transport described above.
-
-## Security invariants
-
-1. No arbitrary command execution API exists.
-2. No shell command string is accepted by the protocol.
-3. Unknown actions are rejected before any privileged operation.
-4. Unknown request fields are rejected.
-5. Request size is bounded.
-6. Request, response, and operation-specific fields are bounded.
-7. Caller identity is validated before an action handler can execute.
-8. Privileged operations require an explicit authorization policy.
-9. Privileged operations must use direct syscalls/libraries where practical; unavoidable subprocesses must use fixed executable paths and argument arrays, never `sh -c`.
-10. Every privileged action must produce an audit event.
-11. The agent is reachable only through local Unix sockets.
-12. Protocol and authorization failures are fail-closed: invalid input never falls through to a privileged handler.
-13. Terminal sessions must never spawn a root shell by default.
-14. Terminal input is data sent to the already-authorized PTY; it is never concatenated into a command string or passed to a shell parser by the agent.
-15. Terminal sessions are subject to per-user concurrency and idle-time limits before and after PTY creation.
-
-## Compatibility policy
-
-`v1` is the protocol version in the envelope. Changes that alter field meaning, remove required fields, change error semantics, or break existing clients require a new protocol version rather than silently changing `v1` behavior.
-
-Adding a new action does not by itself require a new protocol version, provided the existing envelope and error contract remain compatible.
