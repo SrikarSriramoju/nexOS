@@ -93,10 +93,7 @@ func terminalAuditEvent(request terminalOpenRequest, peer PeerCredentials, actio
 }
 
 func recordTerminalClose(sessions *terminalSessionManager, audit *AuditLogger, sessionID string) {
-	if !sessions.release(sessionID) {
-		return
-	}
-	request, peer, ok := sessions.sessionAuditContext(sessionID)
+	request, peer, ok := sessions.releaseWithAuditContext(sessionID)
 	if !ok {
 		return
 	}
