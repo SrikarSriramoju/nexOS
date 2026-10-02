@@ -103,6 +103,12 @@ func (m *terminalSessionManager) bindConnection(sessionID, userID string, conn n
 	if session.attached {
 		return fmt.Errorf("terminal session is already attached")
 	}
+	if session.pty == nil || session.cmd == nil {
+		return fmt.Errorf("terminal session is not initialized")
+	}
+	if !session.detachedAt.IsZero() && m.now().Sub(session.detachedAt) > terminalReconnectGrace {
+		return fmt.Errorf("terminal reconnect grace period has expired")
+	}
 	session.conn = conn
 	session.lastUsed = m.now()
 	session.detachedAt = time.Time{}
