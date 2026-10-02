@@ -123,13 +123,18 @@ func openTerminalSession(ctx context.Context, conn net.Conn, sessions *terminalS
 		writeTerminalError(conn, "OPERATION_FAILED", "unable to start terminal")
 		return
 	}
-	if err := sessions.attach(sessionID, request.UserID, conn, ptyFile, cmd, request.Cols, request.Rows); err != nil {
+	if err := sessions.attach(sessionID, ptyFile, cmd, request.Cols, request.Rows); err != nil {
 		_ = ptyFile.Close()
 		if cmd.Process != nil {
 			_ = cmd.Process.Kill()
 		}
 		sessions.release(sessionID)
 		writeTerminalError(conn, "OPERATION_FAILED", "unable to attach terminal session")
+		return
+	}
+	if err := sessions.bindConnection(sessionID, request.UserID, conn); err != nil {
+		sessions.release(sessionID)
+		writeTerminalError(conn, "OPERATION_FAILED", "unable to bind terminal connection")
 		return
 	}
 
@@ -158,7 +163,7 @@ func resumeTerminalSession(ctx context.Context, conn net.Conn, sessions *termina
 		writeTerminalError(conn, "SESSION_BUSY", "terminal session is already attached")
 		return
 	}
-	if err := sessions.attach(request.SessionID, request.UserID, conn, nil, nil, request.Cols, request.Rows); err != nil {
+	if err := sessions.bindConnection(request.SessionID, request.UserID, conn); err != nil {
 		writeTerminalError(conn, "UNAUTHORIZED", "terminal session is not available")
 		return
 	}
