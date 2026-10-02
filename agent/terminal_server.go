@@ -138,23 +138,36 @@ func resumeTerminalSession(ctx context.Context, conn net.Conn, sessions *termina
 	userID, ok := sessions.sessionUser(request.SessionID)
 	if !ok || userID != request.UserID { writeTerminalError(conn, "UNAUTHORIZED", "terminal session is not available"); return }
 	if sessions.isAttached(request.SessionID) { writeTerminalError(conn, "SESSION_BUSY", "terminal session is already attached"); return }
-	if err := sessions.bindConnection(request.SessionID, request.UserID, conn); err != nil { writeTerminalError(conn, "UNAUTHORIZED", "terminal session is not available"); return }
-	if err := resizeTerminalSession(sessions, request.SessionID, request.Cols, request.Rows); err != nil {
-		sessions.detach(request.SessionID)
-		writeTerminalError(conn, "INVALID_PAYLOAD", err.Error())
+	session, ok := sessions.terminalSession(request.SessionID)
+	if !ok || session.pty == nil || session.cmd == nil {
+		writeTerminalError(conn, "UNAUTHORIZED", "terminal session is not available")
 		return
 	}
 	if err := audit.Record(terminalAuditEvent(request, peer, "terminal.open", request.SessionID, "before", "accepted", "")); err != nil {
-		sessions.detach(request.SessionID)
 		writeTerminalError(conn, "INTERNAL_ERROR", "terminal audit is unavailable")
+		return
+	}
+	if err := sessions.bindConnection(request.SessionID, request.UserID, conn); err != nil {
+		writeTerminalError(conn, "UNAUTHORIZED", "terminal session is not available")
+		return
+	}
+	if err := resizeTerminalSession(sessions, request.SessionID, request.Cols, request.Rows); err != nil {
+		sessions.detach(request.SessionID)
+		_ = audit.Record(terminalAuditEvent(request, peer, "terminal.open", request.SessionID, "after", "failed", "INVALID_PAYLOAD"))
+		writeTerminalError(conn, "INVALID_PAYLOAD", err.Error())
 		return
 	}
 	_ = conn.SetReadDeadline(time.Time{})
 	if err := writeTerminalFrame(conn, terminalFrameOpen, mustEncodeTerminalFrame(terminalFrame{Version: terminalProtocolVersion, Type: terminalOpenMessage, SessionID: request.SessionID, Cols: request.Cols, Rows: request.Rows})); err != nil {
 		sessions.detach(request.SessionID)
+		_ = audit.Record(terminalAuditEvent(request, peer, "terminal.open", request.SessionID, "after", "failed", "OPERATION_FAILED"))
 		return
 	}
-	_ = audit.Record(terminalAuditEvent(request, peer, "terminal.open", request.SessionID, "after", "success", ""))
+	if err := audit.Record(terminalAuditEvent(request, peer, "terminal.open", request.SessionID, "after", "success", "")); err != nil {
+		sessions.detach(request.SessionID)
+		writeTerminalError(conn, "INTERNAL_ERROR", "terminal audit is unavailable")
+		return
+	}
 	serveAttachedTerminal(ctx, sessions, audit, request.SessionID, request, peer, buffered)
 }
 
