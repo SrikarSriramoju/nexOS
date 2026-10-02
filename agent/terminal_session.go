@@ -32,6 +32,8 @@ type terminalSession struct {
 	cols       int
 	rows       int
 	writeMu    *sync.Mutex
+	auditReq   terminalOpenRequest
+	auditPeer  PeerCredentials
 }
 
 type terminalSessionManager struct {
@@ -67,6 +69,18 @@ func (m *terminalSessionManager) reserve(userID, sessionID string) error {
 		lastUsed: now,
 		writeMu:  &sync.Mutex{},
 	}
+	return nil
+}
+
+func (m *terminalSessionManager) setAuditContext(sessionID string, request terminalOpenRequest, peer PeerCredentials) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	session, ok := m.sessions[sessionID]
+	if !ok {
+		return fmt.Errorf("terminal session not found")
+	}
+	session.auditReq = request
+	session.auditPeer = peer
 	return nil
 }
 
@@ -260,6 +274,26 @@ func (m *terminalSessionManager) reapDetached() []string {
 		}
 	}
 	return expired
+}
+
+func (m *terminalSessionManager) sessionAuditContext(sessionID string) (terminalOpenRequest, PeerCredentials, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	session, ok := m.sessions[sessionID]
+	if !ok {
+		return terminalOpenRequest{}, PeerCredentials{}, false
+	}
+	return session.auditReq, session.auditPeer, true
+}
+
+func (m *terminalSessionManager) sessionIDs() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()	
+	ids := make([]string, 0, len(m.sessions))
+	for id := range m.sessions {
+		ids = append(ids, id)
+	}
+	return ids
 }
 
 func (m *terminalSessionManager) terminalSession(sessionID string) (*terminalSession, bool) {
