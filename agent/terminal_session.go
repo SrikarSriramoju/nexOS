@@ -13,19 +13,22 @@ import (
 const (
 	terminalMaxSessionsPerUser = 4
 	terminalIdleTimeout        = 15 * time.Minute
+	terminalReconnectGrace     = 30 * time.Second
 	terminalShellPath          = "/bin/bash"
 	terminalShellUser          = "nexos-shell"
 )
 
 type terminalSession struct {
-	id       string
-	userID   string
-	cmd      *exec.Cmd
-	pty      *os.File
-	created  time.Time
-	lastUsed time.Time
-	cols     int
-	rows     int
+	id           string
+	userID       string
+	cmd          *exec.Cmd
+	pty          *os.File
+	created      time.Time
+	lastUsed     time.Time
+	detachedAt   time.Time
+	attached     bool
+	cols         int
+	rows         int
 }
 
 type terminalSessionManager struct {
@@ -54,7 +57,13 @@ func (m *terminalSessionManager) reserve(userID, sessionID string) error {
 	}
 	now := m.now()
 	m.byUser[userID]++
-	m.sessions[sessionID] = &terminalSession{id: sessionID, userID: userID, created: now, lastUsed: now}
+	m.sessions[sessionID] = &terminalSession{
+		id: sessionID,
+		userID: userID,
+		created: now,
+		lastUsed: now,
+		attached: false,
+	}
 	return nil
 }
 
@@ -70,7 +79,29 @@ func (m *terminalSessionManager) attach(sessionID string, pty *os.File, cmd *exe
 	session.cols = cols
 	session.rows = rows
 	session.lastUsed = m.now()
+	session.detachedAt = time.Time{}
+	session.attached = true
 	return nil
+}
+
+func (m *terminalSessionManager) detach(sessionID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	session, ok := m.sessions[sessionID]
+	if !ok {
+		return fmt.Errorf("terminal session not found")
+	}
+	session.attached = false
+	session.detachedAt = m.now()
+	session.lastUsed = m.now()
+	return nil
+}
+
+func (m *terminalSessionManager) isAttached(sessionID string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	session, ok := m.sessions[sessionID]
+	return ok && session.attached
 }
 
 func (m *terminalSessionManager) release(sessionID string) {
@@ -129,6 +160,30 @@ func (m *terminalSessionManager) reapIdle() []string {
 		}
 	}
 	return expired
+}
+
+func (m *terminalSessionManager) reapDetached() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cutoff := m.now().Add(-terminalReconnectGrace)
+	var expired []string
+	for id, session := range m.sessions {
+		if !session.attached && !session.detachedAt.IsZero() && session.detachedAt.Before(cutoff) {
+			expired = append(expired, id)
+		}
+	}
+	return expired
+}
+
+func (m *terminalSessionManager) terminalSession(sessionID string) (*terminalSession, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	session, ok := m.sessions[sessionID]
+	if !ok {
+		return nil, false
+	}
+	copy := *session
+	return &copy, true
 }
 
 func terminalShellCommand(ctx context.Context, userName string) (*exec.Cmd, error) {
