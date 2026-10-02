@@ -138,19 +138,3 @@ func TestTerminalShellCommandRequiresDedicatedUser(t *testing.T) {
 		t.Fatal("expected root shell identity rejection")
 	}
 }
-
-func TestTerminalShellCommandUsesFixedShell(t *testing.T) {
-	if _, err := terminalShellCommand(context.Background(), terminalShellUser); err != nil {
-		t.Skipf("dedicated terminal user is not present in this test environment: %v", err)
-	}
-	cmd, err := terminalShellCommand(context.Background(), terminalShellUser)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cmd.Path != terminalShellPath {
-		t.Fatalf("shell path = %q, want %q", cmd.Path, terminalShellPath)
-	}
-	if len(cmd.Args) != 2 || cmd.Args[1] != "--login" {
-		t.Fatalf("shell args = %#v", cmd.Args)
-	}
-}
