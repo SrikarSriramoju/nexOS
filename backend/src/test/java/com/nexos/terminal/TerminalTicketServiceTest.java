@@ -3,7 +3,9 @@ package com.nexos.terminal;
 import com.nexos.auth.User;
 import org.junit.jupiter.api.Test;
 
+import java.security.SecureRandom;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.UUID;
@@ -13,11 +15,9 @@ import static org.junit.jupiter.api.Assertions.*;
 class TerminalTicketServiceTest {
     private static final Instant NOW = Instant.parse("2026-10-02T12:00:00Z");
 
-    private final Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
-    private final TerminalTicketService service = new TerminalTicketService(new java.security.SecureRandom(), clock);
-
     @Test
     void issueBindsAuthenticatedUserAndSourceIp() {
+        TerminalTicketService service = serviceAt(NOW);
         User user = user(42L, "admin");
 
         TerminalTicket ticket = service.issue(user, "192.0.2.10");
@@ -33,6 +33,7 @@ class TerminalTicketServiceTest {
 
     @Test
     void consumeIsSingleUse() {
+        TerminalTicketService service = serviceAt(NOW);
         TerminalTicket issued = service.issue(user(1L, "admin"), "127.0.0.1");
 
         TerminalTicket consumed = service.consume(issued.ticket());
@@ -44,18 +45,20 @@ class TerminalTicketServiceTest {
 
     @Test
     void expiredTicketIsRejected() {
+        MutableClock clock = new MutableClock(NOW);
+        TerminalTicketService service = new TerminalTicketService(new SecureRandom(), clock);
         TerminalTicket issued = service.issue(user(1L, "admin"), "127.0.0.1");
-        Clock afterExpiry = Clock.fixed(NOW.plusSeconds(10), ZoneOffset.UTC);
-        TerminalTicketService expiredService = new TerminalTicketService(new java.security.SecureRandom(), afterExpiry);
 
-        // Re-create the service state through the same clock so expiry is evaluated exactly at the boundary.
-        TerminalTicket replacement = expiredService.issue(user(1L, "admin"), "127.0.0.1");
-        assertEquals(NOW.plusSeconds(20), replacement.expiresAt());
+        clock.advance(Duration.ofSeconds(10));
+
         assertNull(service.consume(issued.ticket()));
+        assertEquals(0, service.activeTicketCount());
     }
 
     @Test
     void blankAndUnknownTicketsAreRejected() {
+        TerminalTicketService service = serviceAt(NOW);
+
         assertNull(service.consume(null));
         assertNull(service.consume(""));
         assertNull(service.consume("unknown-" + UUID.randomUUID()));
@@ -63,10 +66,16 @@ class TerminalTicketServiceTest {
 
     @Test
     void sourceIpAndUserAreRequired() {
+        TerminalTicketService service = serviceAt(NOW);
         User user = user(1L, "admin");
+
         assertThrows(IllegalArgumentException.class, () -> service.issue(null, "127.0.0.1"));
         assertThrows(IllegalArgumentException.class, () -> service.issue(user, ""));
         assertThrows(IllegalArgumentException.class, () -> service.issue(user, null));
+    }
+
+    private TerminalTicketService serviceAt(Instant instant) {
+        return new TerminalTicketService(new SecureRandom(), Clock.fixed(instant, ZoneOffset.UTC));
     }
 
     private User user(Long id, String username) {
@@ -76,5 +85,32 @@ class TerminalTicketServiceTest {
                 .role("ADMIN")
                 .passwordHash("test")
                 .build();
+    }
+
+    private static final class MutableClock extends Clock {
+        private Instant instant;
+
+        private MutableClock(Instant instant) {
+            this.instant = instant;
+        }
+
+        void advance(Duration duration) {
+            instant = instant.plus(duration);
+        }
+
+        @Override
+        public ZoneOffset getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(java.time.ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return instant;
+        }
     }
 }
