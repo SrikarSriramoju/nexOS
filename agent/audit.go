@@ -18,6 +18,7 @@ type AuditEvent struct {
 	Target    string `json:"target,omitempty"`
 	UserID    string `json:"userId,omitempty"`
 	Role      string `json:"role,omitempty"`
+	SourceIP  string `json:"sourceIp,omitempty"`
 	PeerPID   uint32 `json:"peerPid,omitempty"`
 	PeerUID   uint32 `json:"peerUid,omitempty"`
 	PeerGID   uint32 `json:"peerGid,omitempty"`
