@@ -69,6 +69,70 @@ func TestTerminalSessionManagerTouchRefreshesIdleDeadline(t *testing.T) {
 	}
 }
 
+func TestTerminalSessionManagerDetachPreservesSessionForReconnect(t *testing.T) {
+	manager := newTerminalSessionManager()
+	now := time.Date(2026, 10, 2, 10, 0, 0, 0, time.UTC)
+	manager.now = func() time.Time { return now }
+	if err := manager.reserve("admin", "session-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.detach("session-1"); err != nil {
+		t.Fatal(err)
+	}
+	session, ok := manager.terminalSession("session-1")
+	if !ok || session.attached || session.detachedAt.IsZero() {
+		t.Fatalf("session state = %#v, ok=%v", session, ok)
+	}
+	if expired := manager.reapDetached(); len(expired) != 0 {
+		t.Fatalf("session should remain during reconnect grace: %#v", expired)
+	}
+	now = now.Add(terminalReconnectGrace + time.Second)
+	expired := manager.reapDetached()
+	if len(expired) != 1 || expired[0] != "session-1" {
+		t.Fatalf("expired detached sessions = %#v", expired)
+	}
+}
+
+func TestTerminalSessionManagerAttachClearsReconnectDeadline(t *testing.T) {
+	manager := newTerminalSessionManager()
+	now := time.Date(2026, 10, 2, 10, 0, 0, 0, time.UTC)
+	manager.now = func() time.Time { return now }
+	if err := manager.reserve("admin", "session-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.detach("session-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.attach("session-1", nil, nil, 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	session, ok := manager.terminalSession("session-1")
+	if !ok || !session.attached || !session.detachedAt.IsZero() {
+		t.Fatalf("reattached session state = %#v, ok=%v", session, ok)
+	}
+	now = now.Add(terminalReconnectGrace + time.Second)
+	if expired := manager.reapDetached(); len(expired) != 0 {
+		t.Fatalf("reattached session should not be reaped as detached: %#v", expired)
+	}
+}
+
+func TestTerminalSessionManagerReleaseAllowsDetachedCleanup(t *testing.T) {
+	manager := newTerminalSessionManager()
+	if err := manager.reserve("admin", "session-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.detach("session-1"); err != nil {
+		t.Fatal(err)
+	}
+	manager.release("session-1")
+	if _, ok := manager.terminalSession("session-1"); ok {
+		t.Fatal("detached session should be removed by release")
+	}
+	if manager.byUser["admin"] != 0 {
+		t.Fatalf("user session count = %d, want 0", manager.byUser["admin"])
+	}
+}
+
 func TestTerminalShellCommandRequiresDedicatedUser(t *testing.T) {
 	if _, err := terminalShellCommand(context.Background(), "root"); err == nil {
 		t.Fatal("expected root shell identity rejection")
