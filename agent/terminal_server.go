@@ -176,8 +176,9 @@ func serveAttachedTerminal(ctx context.Context, sessions *terminalSessionManager
 	for {
 		kind, payload, err := readTerminalFrame(reader)
 		if err != nil {
-			sessions.detach(sessionID)
-			_ = audit.Record(terminalAuditEvent(request, peer, "terminal.close", sessionID, "after", "success", ""))
+			if detachErr := sessions.detach(sessionID); detachErr == nil {
+				_ = audit.Record(terminalAuditEvent(request, peer, "terminal.close", sessionID, "after", "success", ""))
+			}
 			return
 		}
 		switch kind {
@@ -195,8 +196,9 @@ func serveAttachedTerminal(ctx context.Context, sessions *terminalSessionManager
 		case terminalFrameClose:
 			frame, err := decodeTerminalFrame(payload)
 			if err != nil || frame.Type != terminalCloseMessage { continue }
-			sessions.release(sessionID)
-			_ = audit.Record(terminalAuditEvent(request, peer, "terminal.close", sessionID, "after", "success", ""))
+			if sessions.release(sessionID) {
+				_ = audit.Record(terminalAuditEvent(request, peer, "terminal.close", sessionID, "after", "success", ""))
+			}
 			return
 		default:
 			_ = sessions.writeFrame(sessionID, terminalFrameError, mustEncodeTerminalFrame(terminalFrame{Version: terminalProtocolVersion, Type: terminalErrorMessage, Error: "unsupported terminal frame"}))
@@ -225,8 +227,9 @@ func terminalOutputPump(ctx context.Context, sessions *terminalSessionManager, a
 			if writeErr := sessions.writeFrame(sessionID, terminalFrameOutput, append([]byte(nil), buffer[:n]...)); writeErr != nil { _ = sessions.detach(sessionID) }
 		}
 		if err != nil {
-			sessions.release(sessionID)
-			_ = audit.Record(terminalAuditEvent(request, peer, "terminal.close", sessionID, "after", "success", ""))
+			if sessions.release(sessionID) {
+				_ = audit.Record(terminalAuditEvent(request, peer, "terminal.close", sessionID, "after", "success", ""))
+			}
 			return
 		}
 		select { case <-ctx.Done(): sessions.release(sessionID); return; default: }
