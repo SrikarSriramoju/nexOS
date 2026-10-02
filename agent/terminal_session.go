@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"os/user"
@@ -19,16 +20,18 @@ const (
 )
 
 type terminalSession struct {
-	id           string
-	userID       string
-	cmd          *exec.Cmd
-	pty          *os.File
-	created      time.Time
-	lastUsed     time.Time
-	detachedAt   time.Time
-	attached     bool
-	cols         int
-	rows         int
+	id         string
+	userID     string
+	cmd        *exec.Cmd
+	pty        *os.File
+	conn       net.Conn
+	created    time.Time
+	lastUsed   time.Time
+	detachedAt time.Time
+	attached   bool
+	cols       int
+	rows       int
+	writeMu    sync.Mutex
 }
 
 type terminalSessionManager struct {
@@ -58,24 +61,35 @@ func (m *terminalSessionManager) reserve(userID, sessionID string) error {
 	now := m.now()
 	m.byUser[userID]++
 	m.sessions[sessionID] = &terminalSession{
-		id: sessionID,
-		userID: userID,
-		created: now,
+		id:       sessionID,
+		userID:   userID,
+		created:  now,
 		lastUsed: now,
-		attached: false,
 	}
 	return nil
 }
 
-func (m *terminalSessionManager) attach(sessionID string, pty *os.File, cmd *exec.Cmd, cols, rows int) error {
+func (m *terminalSessionManager) attach(sessionID, userID string, conn net.Conn, pty *os.File, cmd *exec.Cmd, cols, rows int) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	session, ok := m.sessions[sessionID]
 	if !ok {
 		return fmt.Errorf("terminal session not found")
 	}
-	session.pty = pty
-	session.cmd = cmd
+	if session.userID != userID {
+		return fmt.Errorf("terminal session user mismatch")
+	}
+	if session.attached {
+		return fmt.Errorf("terminal session is already attached")
+	}
+	if session.pty != nil && pty != nil && session.pty != pty {
+		return fmt.Errorf("terminal session already owns a pty")
+	}
+	if session.pty == nil {
+		session.pty = pty
+		session.cmd = cmd
+	}
+	session.conn = conn
 	session.cols = cols
 	session.rows = rows
 	session.lastUsed = m.now()
@@ -91,10 +105,21 @@ func (m *terminalSessionManager) detach(sessionID string) error {
 	if !ok {
 		return fmt.Errorf("terminal session not found")
 	}
+	session.conn = nil
 	session.attached = false
 	session.detachedAt = m.now()
 	session.lastUsed = m.now()
 	return nil
+}
+
+func (m *terminalSessionManager) sessionUser(sessionID string) (string, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	session, ok := m.sessions[sessionID]
+	if !ok {
+		return "", false
+	}
+	return session.userID, true
 }
 
 func (m *terminalSessionManager) isAttached(sessionID string) bool {
@@ -102,6 +127,47 @@ func (m *terminalSessionManager) isAttached(sessionID string) bool {
 	defer m.mu.Unlock()
 	session, ok := m.sessions[sessionID]
 	return ok && session.attached
+}
+
+func (m *terminalSessionManager) currentConnection(sessionID string) (net.Conn, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	session, ok := m.sessions[sessionID]
+	if !ok || !session.attached || session.conn == nil {
+		return nil, false
+	}
+	return session.conn, true
+}
+
+func (m *terminalSessionManager) writeInput(sessionID string, input []byte) error {
+	m.mu.Lock()
+	session, ok := m.sessions[sessionID]
+	m.mu.Unlock()
+	if !ok || session.pty == nil {
+		return fmt.Errorf("terminal session not found")
+	}
+	if len(input) == 0 {
+		return nil
+	}
+	if _, err := session.pty.Write(input); err != nil {
+		return fmt.Errorf("write terminal input: %w", err)
+	}
+	return m.touch(sessionID)
+}
+
+func (m *terminalSessionManager) writeFrame(sessionID string, kind byte, payload []byte) error {
+	m.mu.Lock()
+	session, ok := m.sessions[sessionID]
+	m.mu.Unlock()
+	if !ok || session.conn == nil {
+		return fmt.Errorf("terminal session is not attached")
+	}
+	session.writeMu.Lock()
+	defer session.writeMu.Unlock()
+	if err := writeTerminalFrame(session.conn, kind, payload); err != nil {
+		return err
+	}
+	return m.touch(sessionID)
 }
 
 func (m *terminalSessionManager) release(sessionID string) {
@@ -115,8 +181,13 @@ func (m *terminalSessionManager) release(sessionID string) {
 	if m.byUser[session.userID] > 0 {
 		m.byUser[session.userID]--
 	}
+	conn := session.conn
+	session.conn = nil
 	m.mu.Unlock()
 
+	if conn != nil {
+		_ = conn.Close()
+	}
 	if session.pty != nil {
 		_ = session.pty.Close()
 	}
