@@ -9,12 +9,28 @@ The agent is a local privileged boundary. It is not a generic command executor a
 ## Transport
 
 - Transport: Unix domain stream socket (`AF_UNIX`, `SOCK_STREAM`).
-- Production socket: `/run/nexos-agent.sock`.
+- Production RPC socket: `/run/nexos-agent.sock`.
 - Production permissions: `0660`, owned by `root:nexos-agent-clients`.
 - The agent must never listen on TCP.
-- One connection carries one request followed by one response.
+- One RPC connection carries one request followed by one response.
 - The peer should close its write side after sending the request. The agent also enforces a read timeout.
-- Messages are UTF-8 JSON objects.
+- RPC messages are UTF-8 JSON objects.
+
+### Terminal streaming transport
+
+Interactive terminal I/O is intentionally **not** carried over the one-request/one-response RPC connection above. A PTY is a long-lived byte stream, so multiplexing it into the frozen RPC envelope would weaken message-boundary validation and complicate the existing privileged-action audit contract.
+
+Stage 5 therefore uses a dedicated local Unix stream socket for terminal sessions:
+
+- Terminal socket: `/run/nexos-terminal.sock`.
+- The socket is Unix-only and must never bind TCP.
+- Filesystem permissions and `SO_PEERCRED` must restrict the caller to the trusted `nexos-backend` Unix identity.
+- The terminal connection begins with a strict JSON `open` frame, then switches to a framed terminal stream for the lifetime of that session.
+- The backend remains responsible for browser authentication, the short-lived single-use WebSocket ticket, and application RBAC. The agent independently verifies the trusted OS peer and the authenticated `userId`/`role` carried in the open frame.
+- Terminal input/output bytes are session-scoped; they are never interpreted as agent RPC requests or shell command strings.
+- Session close is explicit and also occurs when the terminal stream disconnects, the PTY exits, or the agent's session limits/idle deadline are reached.
+
+The dedicated socket is a transport separation, not a second privilege boundary: all terminal authorization, resource limits, audit requirements, and non-root shell restrictions remain mandatory.
 
 ## Request
 
@@ -58,7 +74,7 @@ Defined application roles are:
 | `Operator` | App/container and file management plus monitoring; no user management or system reboot by default |
 | `Viewer` | Read-only dashboard, monitoring and file browsing |
 
-These roles mirror the application RBAC model. fileciteturn512file0L2-L2
+These roles mirror the application RBAC model.
 
 Authorization rules:
 
@@ -69,6 +85,7 @@ Authorization rules:
 5. The agent must never infer elevated privileges from `userId`, action names, request ordering, or frontend state.
 6. The backend remains responsible for user authentication and application-level authorization; the agent is an independent defense-in-depth boundary.
 7. Resource-level authorization must be defined by the individual handler where a request targets a specific resource.
+8. Terminal sessions are privileged operations and must independently enforce the Admin-only v1 policy plus trusted OS peer verification before a PTY is spawned.
 
 No privileged action is authorized merely because its name appears in the protocol registry.
 
@@ -166,6 +183,8 @@ Other names remain protocol reservations, not permission grants. They must not b
 
 The external architecture maps these operations to versioned routes such as `/v1/system/reboot`; the socket protocol uses the `action` identifier without duplicating the `/v1/` route prefix.
 
+For Stage 5, `terminal.open` remains a protocol reservation. It must not be registered in the ordinary RPC `ActionRegistry`; the interactive session uses the dedicated terminal streaming transport described above.
+
 ## Security invariants
 
 1. No arbitrary command execution API exists.
@@ -178,8 +197,11 @@ The external architecture maps these operations to versioned routes such as `/v1
 8. Privileged operations require an explicit authorization policy.
 9. Privileged operations must use direct syscalls/libraries where practical; unavoidable subprocesses must use fixed executable paths and argument arrays, never `sh -c`.
 10. Every privileged action must produce an audit event.
-11. The agent is reachable only through the local Unix socket.
+11. The agent is reachable only through local Unix sockets.
 12. Protocol and authorization failures are fail-closed: invalid input never falls through to a privileged handler.
+13. Terminal sessions must never spawn a root shell by default.
+14. Terminal input is data sent to the already-authorized PTY; it is never concatenated into a command string or passed to a shell parser by the agent.
+15. Terminal sessions are subject to per-user concurrency and idle-time limits before and after PTY creation.
 
 ## Compatibility policy
 
