@@ -3,26 +3,27 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 )
 
 const (
-	terminalSocketPath       = "/run/nexos-terminal.sock"
-	terminalProtocolVersion  = "v1"
-	terminalOpenMessage      = "open"
-	terminalInputMessage     = "input"
-	terminalResizeMessage    = "resize"
-	terminalCloseMessage     = "close"
-	terminalOutputMessage    = "output"
-	terminalErrorMessage     = "error"
-	terminalDefaultCols      = 80
-	terminalDefaultRows      = 24
-	terminalMinCols          = 1
-	terminalMaxCols          = 200
-	terminalMinRows          = 1
-	terminalMaxRows          = 100
-	terminalMaxUserIDLength  = 128
-	terminalMaxSessionIDLen  = 128
+	terminalSocketPath      = "/run/nexos-terminal.sock"
+	terminalProtocolVersion = "v1"
+	terminalOpenMessage     = "open"
+	terminalInputMessage    = "input"
+	terminalResizeMessage   = "resize"
+	terminalCloseMessage    = "close"
+	terminalOutputMessage   = "output"
+	terminalErrorMessage    = "error"
+	terminalDefaultCols     = 80
+	terminalDefaultRows     = 24
+	terminalMinCols         = 1
+	terminalMaxCols         = 200
+	terminalMinRows         = 1
+	terminalMaxRows         = 100
+	terminalMaxUserIDLength = 128
+	terminalMaxSessionIDLen = 128
 )
 
 type terminalOpenRequest struct {
@@ -62,10 +63,7 @@ func validateTerminalOpenRequest(request terminalOpenRequest) error {
 	if request.Type != terminalOpenMessage {
 		return fmt.Errorf("terminal open type is required")
 	}
-	if err := validateTerminalSize(request.Cols, request.Rows); err != nil {
-		return err
-	}
-	return nil
+	return validateTerminalSize(request.Cols, request.Rows)
 }
 
 func validateTerminalSize(cols, rows int) error {
@@ -86,7 +84,7 @@ func decodeTerminalOpenRequest(data []byte) (terminalOpenRequest, error) {
 		return terminalOpenRequest{}, fmt.Errorf("invalid terminal open request")
 	}
 	var extra any
-	if err := decoder.Decode(&extra); err == nil {
+	if err := decoder.Decode(&extra); err != io.EOF {
 		return terminalOpenRequest{}, fmt.Errorf("terminal open request must contain exactly one JSON object")
 	}
 	if err := validateTerminalOpenRequest(request); err != nil {
