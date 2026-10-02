@@ -128,10 +128,10 @@ func main() {
 				return
 			case <-ticker.C:
 				for _, sessionID := range terminalSessions.reapDetached() {
-					terminalSessions.release(sessionID)
+					recordTerminalClose(terminalSessions, audit, sessionID)
 				}
 				for _, sessionID := range terminalSessions.reapIdle() {
-					terminalSessions.release(sessionID)
+					recordTerminalClose(terminalSessions, audit, sessionID)
 				}
 			}
 		}
@@ -149,6 +149,9 @@ func main() {
 		if err != nil {
 			select {
 			case <-shutdown:
+				for _, sessionID := range terminalSessions.sessionIDs() {
+					recordTerminalClose(terminalSessions, audit, sessionID)
+				}
 				wg.Wait()
 				_ = os.Remove(*socketPath)
 				log.Printf("nexos-agent stopped")
