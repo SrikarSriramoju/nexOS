@@ -52,27 +52,45 @@ func (m *terminalSessionManager) reserve(userID, sessionID string) error {
 	if _, exists := m.sessions[sessionID]; exists {
 		return fmt.Errorf("terminal session already exists")
 	}
+	now := m.now()
 	m.byUser[userID]++
-	m.sessions[sessionID] = &terminalSession{id: sessionID, userID: userID, created: m.now(), lastUsed: m.now()}
+	m.sessions[sessionID] = &terminalSession{id: sessionID, userID: userID, created: now, lastUsed: now}
+	return nil
+}
+
+func (m *terminalSessionManager) attach(sessionID string, pty *os.File, cmd *exec.Cmd, cols, rows int) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	session, ok := m.sessions[sessionID]
+	if !ok {
+		return fmt.Errorf("terminal session not found")
+	}
+	session.pty = pty
+	session.cmd = cmd
+	session.cols = cols
+	session.rows = rows
+	session.lastUsed = m.now()
 	return nil
 }
 
 func (m *terminalSessionManager) release(sessionID string) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	session, ok := m.sessions[sessionID]
 	if !ok {
+		m.mu.Unlock()
 		return
 	}
+	delete(m.sessions, sessionID)
+	if m.byUser[session.userID] > 0 {
+		m.byUser[session.userID]--
+	}
+	m.mu.Unlock()
+
 	if session.pty != nil {
 		_ = session.pty.Close()
 	}
 	if session.cmd != nil && session.cmd.Process != nil {
 		_ = session.cmd.Process.Kill()
-	}
-	delete(m.sessions, sessionID)
-	if m.byUser[session.userID] > 0 {
-		m.byUser[session.userID]--
 	}
 }
 
@@ -83,6 +101,19 @@ func (m *terminalSessionManager) touch(sessionID string) error {
 	if !ok {
 		return fmt.Errorf("terminal session not found")
 	}
+	session.lastUsed = m.now()
+	return nil
+}
+
+func (m *terminalSessionManager) updateSize(sessionID string, cols, rows int) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	session, ok := m.sessions[sessionID]
+	if !ok {
+		return fmt.Errorf("terminal session not found")
+	}
+	session.cols = cols
+	session.rows = rows
 	session.lastUsed = m.now()
 	return nil
 }
