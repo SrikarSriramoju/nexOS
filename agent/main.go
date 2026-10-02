@@ -21,9 +21,9 @@ import (
 )
 
 const (
-	protocolVersion = "v1"
-	maxRequestSize = 64 * 1024
-	readTimeout    = 5 * time.Second
+	protocolVersion    = "v1"
+	maxRequestSize     = 64 * 1024
+	readTimeout        = 5 * time.Second
 	defaultSocketGroup = "nexos-agent-clients"
 )
 
@@ -87,20 +87,60 @@ func main() {
 		log.Fatalf("set socket ownership: %v", err)
 	}
 
-	log.Printf("nexos-agent started version=%s socket=%s", protocolVersion, *socketPath)
+	terminalListener, err := startTerminalListener(groupID)
+	if err != nil {
+		_ = listener.Close()
+		log.Fatalf("start terminal listener: %v", err)
+	}
+	defer func() {
+		_ = terminalListener.Close()
+		_ = os.Remove(terminalSocketPath)
+	}()
+
+	log.Printf("nexos-agent started version=%s socket=%s terminalSocket=%s", protocolVersion, *socketPath, terminalSocketPath)
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 	defer signal.Stop(stop)
 
 	shutdown := make(chan struct{})
+	shutdownCtx, shutdownCancel := context.WithCancel(context.Background())
+	defer shutdownCancel()
 	var wg sync.WaitGroup
 	registry := NewActionRegistry()
 	audit := NewAuditLogger(configuredAuditPath())
+	terminalSessions := newTerminalSessionManager()
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		serveTerminalConnections(shutdownCtx, terminalListener, terminalSessions, audit, allowedPeerUID)
+	}()
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		ticker := time.NewTicker(5 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-shutdownCtx.Done():
+				return
+			case <-ticker.C:
+				for _, sessionID := range terminalSessions.reapDetached() {
+					terminalSessions.release(sessionID)
+				}
+				for _, sessionID := range terminalSessions.reapIdle() {
+					terminalSessions.release(sessionID)
+				}
+			}
+		}
+	}()
 
 	go func() {
 		<-stop
 		close(shutdown)
+		shutdownCancel()
 		_ = listener.Close()
 	}()
 
@@ -252,7 +292,6 @@ func contextForAction(action string) (context.Context, context.CancelFunc) {
 	return context.WithCancel(context.Background())
 }
 
-
 func validateRequest(request Request) error {
 	if request.Version != protocolVersion {
 		return fmt.Errorf("unsupported protocol version")
@@ -296,8 +335,12 @@ func writeResponse(conn net.Conn, response Response) {
 }
 
 func auditTarget(request Request) string {
-	if request.Action == actionSystemReboot { return "reboot" }
-	if request.Action == actionSystemShutdown { return "poweroff" }
+	if request.Action == actionSystemReboot {
+		return "reboot"
+	}
+	if request.Action == actionSystemShutdown {
+		return "poweroff"
+	}
 	if request.Action == actionServiceRestart {
 		var payload struct{ Service string `json:"service"` }
 		_ = json.Unmarshal(request.Payload, &payload)
@@ -312,7 +355,9 @@ func auditTarget(request Request) string {
 	}
 	if request.Action == actionNetworkConfigure {
 		var payload networkConfigurePayload
-		if err := json.Unmarshal(request.Payload, &payload); err != nil || payload.Interface == "" { return "" }
+		if err := json.Unmarshal(request.Payload, &payload); err != nil || payload.Interface == "" {
+			return ""
+		}
 		return payload.Interface
 	}
 	if request.Action == actionUnmount {
