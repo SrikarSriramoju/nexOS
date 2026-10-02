@@ -185,12 +185,12 @@ func (m *terminalSessionManager) writeFrame(sessionID string, kind byte, payload
 	return m.touch(sessionID)
 }
 
-func (m *terminalSessionManager) release(sessionID string) {
+func (m *terminalSessionManager) release(sessionID string) bool {
 	m.mu.Lock()
 	session, ok := m.sessions[sessionID]
 	if !ok {
 		m.mu.Unlock()
-		return
+		return false
 	}
 	delete(m.sessions, sessionID)
 	if m.byUser[session.userID] > 0 {
@@ -209,6 +209,7 @@ func (m *terminalSessionManager) release(sessionID string) {
 	if session.cmd != nil && session.cmd.Process != nil {
 		_ = session.cmd.Process.Kill()
 	}
+	return true
 }
 
 func (m *terminalSessionManager) touch(sessionID string) error {
