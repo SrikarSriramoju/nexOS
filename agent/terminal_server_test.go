@@ -44,6 +44,32 @@ func TestTerminalSessionManagerBindsOnlyMatchingUser(t *testing.T) {
 	}
 }
 
+func TestTerminalSessionManagerRejectsExpiredReconnect(t *testing.T) {
+	manager := newTerminalSessionManager()
+	now := time.Now()
+	manager.now = func() time.Time { return now }
+	if err := manager.reserve("admin", "session-1"); err != nil {
+		t.Fatal(err)
+	}
+	left, right := net.Pipe()
+	defer left.Close()
+	defer right.Close()
+	if err := manager.bindConnection("session-1", "admin", left); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.detach("session-1"); err != nil {
+		t.Fatal(err)
+	}
+
+	now = now.Add(terminalReconnectGrace + time.Second)
+	left2, right2 := net.Pipe()
+	defer left2.Close()
+	defer right2.Close()
+	if err := manager.bindConnection("session-1", "admin", left2); err == nil {
+		t.Fatal("expected reconnect grace expiry")
+	}
+}
+
 func TestServeAttachedTerminalReleasesOnCloseFrame(t *testing.T) {
 	manager := newTerminalSessionManager()
 	if err := manager.reserve("admin", "session-1"); err != nil {
