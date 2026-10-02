@@ -200,12 +200,19 @@ func (m *terminalSessionManager) writeFrame(sessionID string, kind byte, payload
 }
 
 func (m *terminalSessionManager) release(sessionID string) bool {
+	_, _, ok := m.releaseWithAuditContext(sessionID)
+	return ok
+}
+
+func (m *terminalSessionManager) releaseWithAuditContext(sessionID string) (terminalOpenRequest, PeerCredentials, bool) {
 	m.mu.Lock()
 	session, ok := m.sessions[sessionID]
 	if !ok {
 		m.mu.Unlock()
-		return false
+		return terminalOpenRequest{}, PeerCredentials{}, false
 	}
+	request := session.auditReq
+	peer := session.auditPeer
 	delete(m.sessions, sessionID)
 	if m.byUser[session.userID] > 0 {
 		m.byUser[session.userID]--
@@ -223,7 +230,7 @@ func (m *terminalSessionManager) release(sessionID string) bool {
 	if session.cmd != nil && session.cmd.Process != nil {
 		_ = session.cmd.Process.Kill()
 	}
-	return true
+	return request, peer, true
 }
 
 func (m *terminalSessionManager) touch(sessionID string) error {
@@ -274,26 +281,6 @@ func (m *terminalSessionManager) reapDetached() []string {
 		}
 	}
 	return expired
-}
-
-func (m *terminalSessionManager) sessionAuditContext(sessionID string) (terminalOpenRequest, PeerCredentials, bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	session, ok := m.sessions[sessionID]
-	if !ok {
-		return terminalOpenRequest{}, PeerCredentials{}, false
-	}
-	return session.auditReq, session.auditPeer, true
-}
-
-func (m *terminalSessionManager) sessionIDs() []string {
-	m.mu.Lock()
-	defer m.mu.Unlock()	
-	ids := make([]string, 0, len(m.sessions))
-	for id := range m.sessions {
-		ids = append(ids, id)
-	}
-	return ids
 }
 
 func (m *terminalSessionManager) terminalSession(sessionID string) (*terminalSession, bool) {
