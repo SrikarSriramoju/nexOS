@@ -283,6 +283,16 @@ func (m *terminalSessionManager) reapDetached() []string {
 	return expired
 }
 
+func (m *terminalSessionManager) sessionIDs() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ids := make([]string, 0, len(m.sessions))
+	for id := range m.sessions {
+		ids = append(ids, id)
+	}
+	return ids
+}
+
 func (m *terminalSessionManager) terminalSession(sessionID string) (*terminalSession, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
