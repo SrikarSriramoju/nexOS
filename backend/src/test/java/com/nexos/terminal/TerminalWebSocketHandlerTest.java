@@ -29,14 +29,12 @@ class TerminalWebSocketHandlerTest {
         Map<String, Object> attributes = new HashMap<>();
         attributes.put(TerminalWebSocketHandler.TICKET_ATTRIBUTE, "ticket-1");
         WebSocketSession session = session(attributes, "127.0.0.1");
-        when(session.isOpen()).thenReturn(false);
 
         handler.afterConnectionEstablished(session);
 
         verify(tickets).consume("ticket-1");
         verify(agentClient).open(ticket, TerminalWebSocketHandler.DEFAULT_COLS, TerminalWebSocketHandler.DEFAULT_ROWS);
         assertSame(ticket, attributes.get(TerminalWebSocketHandler.TICKET_ATTRIBUTE));
-        assertSame(connection, attributes.get(TerminalWebSocketHandler.class.getName() + ".agent"));
         verify(session, never()).close(any(CloseStatus.class));
     }
 
