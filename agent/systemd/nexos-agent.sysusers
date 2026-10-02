@@ -1,1 +1,2 @@
 g nexos-agent-clients - - -
+u nexos-shell - - "NexOS restricted terminal shell" /var/lib/nexos-shell /usr/sbin/nologin
