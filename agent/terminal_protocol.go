@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"strings"
 )
 
@@ -24,6 +25,8 @@ const (
 	terminalMaxRows         = 100
 	terminalMaxUserIDLength = 128
 	terminalMaxSessionIDLen = 128
+	terminalMaxRequestIDLen = 128
+	terminalMaxSourceIPLen = 64
 )
 
 type terminalOpenRequest struct {
@@ -31,13 +34,12 @@ type terminalOpenRequest struct {
 	RequestID string `json:"requestId"`
 	UserID    string `json:"userId"`
 	Role      string `json:"role"`
+	SourceIP  string `json:"sourceIp"`
 	Type      string `json:"type"`
 	Cols      int    `json:"cols"`
 	Rows      int    `json:"rows"`
 }
 
-// terminalFrame is deliberately small. Input/output bytes are carried by the
-// stream after the open handshake and are never interpreted as shell commands.
 type terminalFrame struct {
 	Version   string `json:"version"`
 	Type      string `json:"type"`
@@ -51,7 +53,7 @@ func validateTerminalOpenRequest(request terminalOpenRequest) error {
 	if request.Version != terminalProtocolVersion {
 		return fmt.Errorf("unsupported terminal protocol version")
 	}
-	if request.RequestID == "" || len(request.RequestID) > 128 {
+	if request.RequestID == "" || len(request.RequestID) > terminalMaxRequestIDLen {
 		return fmt.Errorf("requestId is required and must be at most 128 characters")
 	}
 	if request.UserID == "" || len(request.UserID) > terminalMaxUserIDLength {
@@ -59,6 +61,9 @@ func validateTerminalOpenRequest(request terminalOpenRequest) error {
 	}
 	if strings.TrimSpace(request.Role) != string(RoleAdmin) {
 		return fmt.Errorf("terminal access requires Admin role")
+	}
+	if len(request.SourceIP) == 0 || len(request.SourceIP) > terminalMaxSourceIPLen || net.ParseIP(request.SourceIP) == nil {
+		return fmt.Errorf("sourceIp must be a valid IP address")
 	}
 	if request.Type != terminalOpenMessage {
 		return fmt.Errorf("terminal open type is required")
