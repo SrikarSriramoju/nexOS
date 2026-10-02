@@ -29,6 +29,7 @@ class TerminalWebSocketHandlerTest {
         Map<String, Object> attributes = new HashMap<>();
         attributes.put(TerminalWebSocketHandler.TICKET_ATTRIBUTE, "ticket-1");
         WebSocketSession session = session(attributes, "127.0.0.1");
+        when(session.isOpen()).thenReturn(false);
 
         handler.afterConnectionEstablished(session);
 
