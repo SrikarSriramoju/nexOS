@@ -1,8 +1,8 @@
 # NexOS Agent systemd Installation
 
 This document describes the host installation boundary for `nexos-agent`,
-the Stage 4 mount-worker peer identity, and the Stage 4C network worker
-boundary.
+the Stage 4 mount-worker peer identity, the Stage 4C network worker
+boundary, and the Stage 5 restricted terminal shell identity.
 
 ## Security boundary
 
@@ -29,10 +29,23 @@ nexos-mount-worker.service     nexos-network-worker.service
         |                             |
         v                             v
 Linux host                   Linux host network namespace
+
+Stage 5 terminal:
+
+Spring Boot / WebSocket
+        |
+        | AF_UNIX /run/nexos-terminal.sock
+        v
+nexos-agent.service (root)
+        |
+        | PTY / setuid
+        v
+nexos-shell (non-root, /bin/bash --login)
 ```
 
 The agent and workers must never expose a TCP listener or become an
-unrestricted root shell.
+unrestricted root shell. The Stage 5 terminal shell is a dedicated non-root
+system identity; it is not the `nexos-backend` service account and is not root.
 
 ## Prerequisites
 
@@ -49,8 +62,22 @@ mount-worker and network-worker peer-authentication gates:
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin nexos-agent
 ```
 
-These commands are idempotent in intent: skip them when the account/group
-already exists.
+Create the restricted terminal identity using the repository sysusers
+configuration:
+
+```bash
+sudo install -o root -g root -m 0644 agent/systemd/nexos-agent.sysusers /etc/sysusers.d/nexos-agent.conf
+sudo systemd-sysusers /etc/sysusers.d/nexos-agent.conf
+```
+
+This creates `nexos-shell` as a non-login system user with home directory
+`/var/lib/nexos-shell`. The terminal implementation resolves the account's
+actual home directory at runtime; it does not rely on an interactive `/home`
+account.
+
+These commands are idempotent in intent: skip the account/group creation
+commands when the identities already exist. If `nexos-agent-clients` was
+already created, do not recreate it.
 
 The Spring Boot service account must be a separate identity, such as
 `nexos-backend`, and must be the only application identity granted access to
@@ -140,6 +167,33 @@ Expected:
 ```text
 root:nexos-agent-clients
 0660
+```
+
+The Stage 5 terminal socket is created by the agent at runtime:
+
+```text
+/run/nexos-terminal.sock
+```
+
+It is AF_UNIX-only and is restricted to the trusted backend peer by socket
+permissions and `SO_PEERCRED`. The terminal shell itself runs as `nexos-shell`,
+never as root.
+
+Confirm the terminal identity and service sandbox before a live terminal test:
+
+```bash
+getent passwd nexos-shell
+sudo stat -c '%A %U:%G %n' /var/lib/nexos-shell
+sudo systemctl show nexos-agent.service \
+  -p User -p Group -p ProtectHome -p ProtectSystem -p ReadWritePaths
+```
+
+Expected identity properties:
+
+```text
+nexos-shell: non-root system account
+home: /var/lib/nexos-shell
+login shell: /usr/sbin/nologin
 ```
 
 ## Mount-worker runtime
@@ -377,6 +431,26 @@ For Stage 4C, additionally prove:
    path because they can disconnect the host.
 9. DHCP is tested only on a disposable or otherwise recoverable network and
    requires `/sbin/dhclient` to be installed.
+
+For Stage 5, additionally prove:
+
+1. `nexos-shell` exists as a non-root system identity with
+   `/var/lib/nexos-shell` as its home and `/usr/sbin/nologin` as its login
+   shell.
+2. `nexos-agent.service` permits the restricted shell home while retaining
+   `ProtectHome=yes`.
+3. The terminal socket is AF_UNIX-only and accessible only to the trusted
+   backend peer.
+4. PTY allocation creates `/bin/bash --login` under `nexos-shell`, never root.
+5. Terminal dimensions are validated and resize requests affect the PTY.
+6. Terminal input/output is framed separately from the agent's JSON RPC
+   protocol.
+7. Terminal session open/close events are audited with user, role, source IP,
+   request/session identity, phase, and outcome.
+8. Session limits, the 15-minute idle timeout, and the 30-second reconnect
+   grace period are enforced.
+9. A live disposable-VM test proves shell execution and PTY behavior without
+   modifying the host's persistent data.
 
 The standalone worker implementation was previously verified with a temporary
 root peer configuration. That is historical evidence only; it is not the final
