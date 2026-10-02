@@ -52,7 +52,9 @@ func serveTerminalConnections(ctx context.Context, listener net.Listener, sessio
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
-			if ctx.Err() != nil { return }
+			if ctx.Err() != nil {
+				return
+			}
 			log.Printf("terminal accept error: %v", err)
 			continue
 		}
@@ -90,10 +92,32 @@ func terminalAuditEvent(request terminalOpenRequest, peer PeerCredentials, actio
 	return AuditEvent{RequestID: request.RequestID, Action: action, Target: target, UserID: request.UserID, Role: request.Role, SourceIP: request.SourceIP, PeerPID: peer.PID, PeerUID: peer.UID, PeerGID: peer.GID, Phase: phase, Outcome: outcome, ErrorCode: errorCode}
 }
 
+func recordTerminalClose(sessions *terminalSessionManager, audit *AuditLogger, sessionID string) {
+	if !sessions.release(sessionID) {
+		return
+	}
+	request, peer, ok := sessions.sessionAuditContext(sessionID)
+	if !ok {
+		return
+	}
+	_ = audit.Record(terminalAuditEvent(request, peer, "terminal.close", sessionID, "after", "success", ""))
+}
+
 func openTerminalSession(ctx context.Context, conn net.Conn, sessions *terminalSessionManager, audit *AuditLogger, request terminalOpenRequest, peer PeerCredentials, buffered io.Reader) {
 	sessionID, err := newTerminalSessionID()
-	if err != nil { writeTerminalError(conn, "INTERNAL_ERROR", "unable to allocate terminal session"); return }
-	if err := sessions.reserve(request.UserID, sessionID); err != nil { writeTerminalError(conn, "SESSION_LIMIT", err.Error()); return }
+	if err != nil {
+		writeTerminalError(conn, "INTERNAL_ERROR", "unable to allocate terminal session")
+		return
+	}
+	if err := sessions.reserve(request.UserID, sessionID); err != nil {
+		writeTerminalError(conn, "SESSION_LIMIT", err.Error())
+		return
+	}
+	if err := sessions.setAuditContext(sessionID, request, peer); err != nil {
+		sessions.release(sessionID)
+		writeTerminalError(conn, "INTERNAL_ERROR", "unable to initialize terminal session")
+		return
+	}
 	if err := audit.Record(terminalAuditEvent(request, peer, "terminal.open", sessionID, "before", "accepted", "")); err != nil {
 		sessions.release(sessionID)
 		writeTerminalError(conn, "INTERNAL_ERROR", "terminal audit is unavailable")
@@ -109,7 +133,9 @@ func openTerminalSession(ctx context.Context, conn net.Conn, sessions *terminalS
 	}
 	if err := sessions.attach(sessionID, ptyFile, cmd, request.Cols, request.Rows); err != nil {
 		_ = ptyFile.Close()
-		if cmd.Process != nil { _ = cmd.Process.Kill() }
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
 		sessions.release(sessionID)
 		writeTerminalError(conn, "OPERATION_FAILED", "unable to attach terminal session")
 		return
@@ -135,8 +161,14 @@ func openTerminalSession(ctx context.Context, conn net.Conn, sessions *terminalS
 
 func resumeTerminalSession(ctx context.Context, conn net.Conn, sessions *terminalSessionManager, audit *AuditLogger, request terminalOpenRequest, peer PeerCredentials, buffered io.Reader) {
 	userID, ok := sessions.sessionUser(request.SessionID)
-	if !ok || userID != request.UserID { writeTerminalError(conn, "UNAUTHORIZED", "terminal session is not available"); return }
-	if sessions.isAttached(request.SessionID) { writeTerminalError(conn, "SESSION_BUSY", "terminal session is already attached"); return }
+	if !ok || userID != request.UserID {
+		writeTerminalError(conn, "UNAUTHORIZED", "terminal session is not available")
+		return
+	}
+	if sessions.isAttached(request.SessionID) {
+		writeTerminalError(conn, "SESSION_BUSY", "terminal session is already attached")
+		return
+	}
 	session, ok := sessions.terminalSession(request.SessionID)
 	if !ok || session.pty == nil || session.cmd == nil {
 		writeTerminalError(conn, "UNAUTHORIZED", "terminal session is not available")
@@ -172,18 +204,21 @@ func resumeTerminalSession(ctx context.Context, conn net.Conn, sessions *termina
 
 func serveAttachedTerminal(ctx context.Context, sessions *terminalSessionManager, audit *AuditLogger, sessionID string, request terminalOpenRequest, peer PeerCredentials, buffered io.Reader) {
 	reader := buffered
-	if reader == nil { reader = terminalConnReader(sessions, sessionID) }
+	if reader == nil {
+		reader = terminalConnReader(sessions, sessionID)
+	}
 	for {
 		kind, payload, err := readTerminalFrame(reader)
 		if err != nil {
-			if detachErr := sessions.detach(sessionID); detachErr == nil {
-				_ = audit.Record(terminalAuditEvent(request, peer, "terminal.close", sessionID, "after", "success", ""))
-			}
+			_ = sessions.detach(sessionID)
 			return
 		}
 		switch kind {
 		case terminalFrameInput:
-			if err := sessions.writeInput(sessionID, payload); err != nil { sessions.detach(sessionID); return }
+			if err := sessions.writeInput(sessionID, payload); err != nil {
+				_ = sessions.detach(sessionID)
+				return
+			}
 		case terminalFrameResize:
 			frame, err := decodeTerminalFrame(payload)
 			if err != nil || frame.Type != terminalResizeMessage {
@@ -195,62 +230,72 @@ func serveAttachedTerminal(ctx context.Context, sessions *terminalSessionManager
 			}
 		case terminalFrameClose:
 			frame, err := decodeTerminalFrame(payload)
-			if err != nil || frame.Type != terminalCloseMessage { continue }
-			if sessions.release(sessionID) {
-				_ = audit.Record(terminalAuditEvent(request, peer, "terminal.close", sessionID, "after", "success", ""))
+			if err != nil || frame.Type != terminalCloseMessage {
+				continue
 			}
+			recordTerminalClose(sessions, audit, sessionID)
 			return
 		default:
 			_ = sessions.writeFrame(sessionID, terminalFrameError, mustEncodeTerminalFrame(terminalFrame{Version: terminalProtocolVersion, Type: terminalErrorMessage, Error: "unsupported terminal frame"}))
 		}
 		_ = sessions.touch(sessionID)
-		select { case <-ctx.Done(): sessions.release(sessionID); return; default: }
+		select {
+		case <-ctx.Done():
+			recordTerminalClose(sessions, audit, sessionID)
+			return
+		default:
+		}
 	}
 }
 
 func terminalConnReader(sessions *terminalSessionManager, sessionID string) io.Reader {
 	conn, ok := sessions.currentConnection(sessionID)
-	if !ok { return errorReader{err: errors.New("terminal connection is unavailable")} }
+	if !ok {
+		return errorReader{err: errors.New("terminal connection is unavailable")}
+	}
 	return conn
 }
 
 type errorReader struct{ err error }
+
 func (r errorReader) Read([]byte) (int, error) { return 0, r.err }
 
 func terminalOutputPump(ctx context.Context, sessions *terminalSessionManager, audit *AuditLogger, sessionID string, request terminalOpenRequest, peer PeerCredentials) {
 	session, ok := sessions.terminalSession(sessionID)
-	if !ok || session.pty == nil { return }
+	if !ok || session.pty == nil {
+		return
+	}
 	buffer := make([]byte, 32*1024)
 	for {
 		n, err := session.pty.Read(buffer)
 		if n > 0 && sessions.isAttached(sessionID) {
-			if writeErr := sessions.writeFrame(sessionID, terminalFrameOutput, append([]byte(nil), buffer[:n]...)); writeErr != nil { _ = sessions.detach(sessionID) }
+			if writeErr := sessions.writeFrame(sessionID, terminalFrameOutput, append([]byte(nil), buffer[:n]...)); writeErr != nil {
+				_ = sessions.detach(sessionID)
+			}
 		}
 		if err != nil {
-			if sessions.release(sessionID) {
-				_ = audit.Record(terminalAuditEvent(request, peer, "terminal.close", sessionID, "after", "success", ""))
-			}
+			recordTerminalClose(sessions, audit, sessionID)
 			return
 		}
-		select { case <-ctx.Done(): sessions.release(sessionID); return; default: }
+		select {
+		case <-ctx.Done():
+			recordTerminalClose(sessions, audit, sessionID)
+			return
+		default:
+		}
 	}
 }
 
 func resizeTerminalSession(sessions *terminalSessionManager, sessionID string, cols, rows int) error {
-	if err := validateTerminalSize(cols, rows); err != nil { return err }
+	if err := validateTerminalSize(cols, rows); err != nil {
+		return err
+	}
 	session, ok := sessions.terminalSession(sessionID)
-	if !ok || session.pty == nil { return fmt.Errorf("terminal session not found") }
-	if err := resizeTerminalPTY(session.pty, cols, rows); err != nil { return err }
+	if !ok || session.pty == nil {
+		return fmt.Errorf("terminal session not found")
+	}
+	if err := resizeTerminalPTY(session.pty, cols, rows); err != nil {
+		return err
+	}
 	return sessions.updateSize(sessionID, cols, rows)
-}
-
-func mustEncodeTerminalFrame(frame terminalFrame) []byte {
-	encoded, err := encodeTerminalFrame(frame)
-	if err != nil { panic(err) }
-	return encoded
-}
-
-func writeTerminalError(conn net.Conn, code, message string) {
-	payload := mustEncodeTerminalFrame(terminalFrame{Version: terminalProtocolVersion, Type: terminalErrorMessage, Error: code + ": " + message})
-	_ = writeTerminalFrame(conn, terminalFrameError, payload)
 }
