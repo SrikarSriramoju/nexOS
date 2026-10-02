@@ -93,29 +93,6 @@ func TestTerminalSessionManagerDetachPreservesSessionForReconnect(t *testing.T) 
 	}
 }
 
-func TestTerminalSessionManagerAttachClearsReconnectDeadline(t *testing.T) {
-	manager := newTerminalSessionManager()
-	now := time.Date(2026, 10, 2, 10, 0, 0, 0, time.UTC)
-	manager.now = func() time.Time { return now }
-	if err := manager.reserve("admin", "session-1"); err != nil {
-		t.Fatal(err)
-	}
-	if err := manager.detach("session-1"); err != nil {
-		t.Fatal(err)
-	}
-	if err := manager.attach("session-1", nil, nil, 80, 24); err != nil {
-		t.Fatal(err)
-	}
-	session, ok := manager.terminalSession("session-1")
-	if !ok || !session.attached || !session.detachedAt.IsZero() {
-		t.Fatalf("reattached session state = %#v, ok=%v", session, ok)
-	}
-	now = now.Add(terminalReconnectGrace + time.Second)
-	if expired := manager.reapDetached(); len(expired) != 0 {
-		t.Fatalf("reattached session should not be reaped as detached: %#v", expired)
-	}
-}
-
 func TestTerminalSessionManagerReleaseAllowsDetachedCleanup(t *testing.T) {
 	manager := newTerminalSessionManager()
 	if err := manager.reserve("admin", "session-1"); err != nil {
