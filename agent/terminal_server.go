@@ -110,7 +110,7 @@ func openTerminalSession(ctx context.Context, conn net.Conn, sessions *terminalS
 	}
 
 	baseEvent := AuditEvent{RequestID: request.RequestID, Action: "terminal.open", Target: sessionID, UserID: request.UserID, Role: request.Role, SourceIP: request.SourceIP, PeerPID: peer.PID, PeerUID: peer.UID, PeerGID: peer.GID}
-	if err := audit.Record(AuditEvent{RequestID: baseEvent.RequestID, Action: baseEvent.Action, Target: baseEvent.Target, UserID: baseEvent.UserID, Role: baseEvent.Role, SourceIP: baseEvent.SourceIP, PeerPID: baseEvent.PeerPID, PeerUID: baseEvent.PeerUID, PeerGID: baseEvent.GID, Phase: "before", Outcome: "accepted"}); err != nil {
+	if err := audit.Record(AuditEvent{RequestID: baseEvent.RequestID, Action: baseEvent.Action, Target: baseEvent.Target, UserID: baseEvent.UserID, Role: baseEvent.Role, SourceIP: baseEvent.SourceIP, PeerPID: baseEvent.PeerPID, PeerUID: baseEvent.PeerUID, PeerGID: baseEvent.PeerGID, Phase: "before", Outcome: "accepted"}); err != nil {
 		sessions.release(sessionID)
 		writeTerminalError(conn, "INTERNAL_ERROR", "terminal audit is unavailable")
 		return
@@ -179,7 +179,7 @@ func resumeTerminalSession(ctx context.Context, conn net.Conn, sessions *termina
 		sessions.detach(request.SessionID)
 		return
 	}
-	_ = audit.Record(AuditEvent{RequestID: baseEvent.RequestID, Action: baseEvent.Action, Target: baseEvent.Target, UserID: baseEvent.UserID, Role: baseEvent.Role, SourceIP: baseEvent.SourceIP, PeerPID: baseEvent.PeerPID, PeerUID: baseEvent.UID, PeerGID: baseEvent.GID, Phase: "after", Outcome: "success"})
+	_ = audit.Record(AuditEvent{RequestID: baseEvent.RequestID, Action: baseEvent.Action, Target: baseEvent.Target, UserID: baseEvent.UserID, Role: baseEvent.Role, SourceIP: baseEvent.SourceIP, PeerPID: baseEvent.PeerPID, PeerUID: baseEvent.UID, PeerGID: baseEvent.PeerGID, Phase: "after", Outcome: "success"})
 	serveAttachedTerminal(ctx, sessions, audit, request.SessionID, request, peer, buffered)
 }
 
