@@ -276,14 +276,18 @@ func terminalShellCommand(ctx context.Context, userName string) (*exec.Cmd, erro
 	if userName != terminalShellUser {
 		return nil, fmt.Errorf("terminal shell identity is not allowed")
 	}
-	if _, err := user.Lookup(userName); err != nil {
+	shellUser, err := user.Lookup(userName)
+	if err != nil {
 		return nil, fmt.Errorf("terminal shell user is unavailable")
+	}
+	if shellUser.HomeDir == "" || shellUser.HomeDir == "/" {
+		return nil, fmt.Errorf("terminal shell home is unavailable")
 	}
 	cmd := exec.CommandContext(ctx, terminalShellPath, "--login")
 	cmd.Env = []string{
 		"PATH=/usr/local/bin:/usr/bin:/bin",
 		"TERM=xterm-256color",
-		"HOME=/home/" + userName,
+		"HOME=" + shellUser.HomeDir,
 		"USER=" + userName,
 		"LOGNAME=" + userName,
 	}
