@@ -179,7 +179,7 @@ func resumeTerminalSession(ctx context.Context, conn net.Conn, sessions *termina
 		sessions.detach(request.SessionID)
 		return
 	}
-	_ = audit.Record(AuditEvent{RequestID: baseEvent.RequestID, Action: baseEvent.Action, Target: baseEvent.Target, UserID: baseEvent.UserID, Role: baseEvent.Role, SourceIP: baseEvent.SourceIP, PeerPID: baseEvent.PeerPID, PeerUID: baseEvent.UID, PeerGID: baseEvent.PeerGID, Phase: "after", Outcome: "success"})
+	_ = audit.Record(AuditEvent{RequestID: baseEvent.RequestID, Action: baseEvent.Action, Target: baseEvent.Target, UserID: baseEvent.UserID, Role: baseEvent.Role, SourceIP: baseEvent.SourceIP, PeerPID: baseEvent.PeerPID, PeerUID: baseEvent.PeerUID, PeerGID: baseEvent.PeerGID, Phase: "after", Outcome: "success"})
 	serveAttachedTerminal(ctx, sessions, audit, request.SessionID, request, peer, buffered)
 }
 
