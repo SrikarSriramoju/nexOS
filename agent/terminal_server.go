@@ -179,6 +179,12 @@ func resumeTerminalSession(ctx context.Context, conn net.Conn, sessions *termina
 		writeTerminalError(conn, "UNAUTHORIZED", "terminal session is not available")
 		return
 	}
+	if err := sessions.setAuditContext(request.SessionID, request, peer); err != nil {
+		sessions.detach(request.SessionID)
+		_ = audit.Record(terminalAuditEvent(request, peer, "terminal.open", request.SessionID, "after", "failed", "OPERATION_FAILED"))
+		writeTerminalError(conn, "OPERATION_FAILED", "unable to refresh terminal audit context")
+		return
+	}
 	if err := resizeTerminalSession(sessions, request.SessionID, request.Cols, request.Rows); err != nil {
 		sessions.detach(request.SessionID)
 		_ = audit.Record(terminalAuditEvent(request, peer, "terminal.open", request.SessionID, "after", "failed", "INVALID_PAYLOAD"))
