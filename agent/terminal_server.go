@@ -2,10 +2,10 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -73,29 +73,23 @@ func handleTerminalConnection(ctx context.Context, conn net.Conn, sessions *term
 		return
 	}
 
-	decoder := json.NewDecoder(bufio.NewReader(io.LimitReader(conn, maxRequestSize)))
-	decoder.DisallowUnknownFields()
-	var request terminalOpenRequest
-	if err := decoder.Decode(&request); err != nil {
-		writeTerminalError(conn, "INVALID_PAYLOAD", "invalid terminal open request")
+	reader := bufio.NewReaderSize(conn, maxRequestSize)
+	openBytes, err := reader.ReadBytes('\n')
+	if err != nil || len(openBytes) > maxRequestSize {
+		writeTerminalError(conn, "INVALID_PAYLOAD", "terminal open frame must be one newline-delimited JSON object")
 		return
 	}
-	var extra any
-	if err := decoder.Decode(&extra); err != io.EOF {
-		writeTerminalError(conn, "INVALID_PAYLOAD", "terminal open request must contain exactly one JSON object")
-		return
-	}
-	if err := validateTerminalOpenRequest(request); err != nil {
+	request, err := decodeTerminalOpenRequest(bytes.TrimSuffix(openBytes, []byte{'\n'}))
+	if err != nil {
 		writeTerminalError(conn, "INVALID_PAYLOAD", err.Error())
 		return
 	}
 
-	buffered := decoder.Buffered()
 	if request.SessionID != "" {
-		resumeTerminalSession(ctx, conn, sessions, audit, request, peer, buffered)
+		resumeTerminalSession(ctx, conn, sessions, audit, request, peer, reader)
 		return
 	}
-	openTerminalSession(ctx, conn, sessions, audit, request, peer, buffered)
+	openTerminalSession(ctx, conn, sessions, audit, request, peer, reader)
 }
 
 func openTerminalSession(ctx context.Context, conn net.Conn, sessions *terminalSessionManager, audit *AuditLogger, request terminalOpenRequest, peer PeerCredentials, buffered io.Reader) {
@@ -184,7 +178,7 @@ func resumeTerminalSession(ctx context.Context, conn net.Conn, sessions *termina
 		sessions.detach(request.SessionID)
 		return
 	}
-	_ = audit.Record(AuditEvent{RequestID: baseEvent.RequestID, Action: baseEvent.Action, Target: baseEvent.Target, UserID: baseEvent.UserID, Role: baseEvent.Role, SourceIP: baseEvent.SourceIP, PeerPID: baseEvent.PeerPID, PeerUID: baseEvent.PeerUID, PeerGID: baseEvent.PeerGID, Phase: "after", Outcome: "success"})
+	_ = audit.Record(AuditEvent{RequestID: baseEvent.RequestID, Action: baseEvent.Action, Target: baseEvent.Target, UserID: baseEvent.UserID, Role: baseEvent.Role, SourceIP: baseEvent.SourceIP, PeerPID: baseEvent.PeerPID, PeerUID: baseEvent.UID, PeerGID: baseEvent.GID, Phase: "after", Outcome: "success"})
 	serveAttachedTerminal(ctx, sessions, audit, request.SessionID, request, peer, buffered)
 }
 
@@ -193,7 +187,7 @@ func serveAttachedTerminal(ctx context.Context, sessions *terminalSessionManager
 	if buffered == nil {
 		reader = terminalConnReader(sessions, sessionID)
 	} else {
-		reader = io.MultiReader(buffered, terminalConnReader(sessions, sessionID))
+		reader = buffered
 	}
 	for {
 		kind, payload, err := readTerminalFrame(reader)
