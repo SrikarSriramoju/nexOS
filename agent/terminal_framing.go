@@ -72,6 +72,14 @@ func encodeTerminalFrame(frame terminalFrame) ([]byte, error) {
 	return json.Marshal(frame)
 }
 
+func mustEncodeTerminalFrame(frame terminalFrame) []byte {
+	payload, err := encodeTerminalFrame(frame)
+	if err != nil {
+		panic(err)
+	}
+	return payload
+}
+
 func decodeTerminalFrame(data []byte) (terminalFrame, error) {
 	var frame terminalFrame
 	decoder := json.NewDecoder(bytes.NewReader(data))
