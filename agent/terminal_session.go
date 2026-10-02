@@ -31,7 +31,7 @@ type terminalSession struct {
 	attached   bool
 	cols       int
 	rows       int
-	writeMu    sync.Mutex
+	writeMu    *sync.Mutex
 }
 
 type terminalSessionManager struct {
@@ -65,11 +65,32 @@ func (m *terminalSessionManager) reserve(userID, sessionID string) error {
 		userID:   userID,
 		created:  now,
 		lastUsed: now,
+		writeMu:  &sync.Mutex{},
 	}
 	return nil
 }
 
-func (m *terminalSessionManager) attach(sessionID, userID string, conn net.Conn, pty *os.File, cmd *exec.Cmd, cols, rows int) error {
+func (m *terminalSessionManager) attach(sessionID string, pty *os.File, cmd *exec.Cmd, cols, rows int) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	session, ok := m.sessions[sessionID]
+	if !ok {
+		return fmt.Errorf("terminal session not found")
+	}
+	if session.pty != nil && pty != nil && session.pty != pty {
+		return fmt.Errorf("terminal session already owns a pty")
+	}
+	if session.pty == nil {
+		session.pty = pty
+		session.cmd = cmd
+	}
+	session.cols = cols
+	session.rows = rows
+	session.lastUsed = m.now()
+	return nil
+}
+
+func (m *terminalSessionManager) bindConnection(sessionID, userID string, conn net.Conn) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	session, ok := m.sessions[sessionID]
@@ -82,16 +103,7 @@ func (m *terminalSessionManager) attach(sessionID, userID string, conn net.Conn,
 	if session.attached {
 		return fmt.Errorf("terminal session is already attached")
 	}
-	if session.pty != nil && pty != nil && session.pty != pty {
-		return fmt.Errorf("terminal session already owns a pty")
-	}
-	if session.pty == nil {
-		session.pty = pty
-		session.cmd = cmd
-	}
 	session.conn = conn
-	session.cols = cols
-	session.rows = rows
 	session.lastUsed = m.now()
 	session.detachedAt = time.Time{}
 	session.attached = true
@@ -159,7 +171,7 @@ func (m *terminalSessionManager) writeFrame(sessionID string, kind byte, payload
 	m.mu.Lock()
 	session, ok := m.sessions[sessionID]
 	m.mu.Unlock()
-	if !ok || session.conn == nil {
+	if !ok || session.conn == nil || session.writeMu == nil {
 		return fmt.Errorf("terminal session is not attached")
 	}
 	session.writeMu.Lock()
