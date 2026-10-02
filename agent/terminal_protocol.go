@@ -26,7 +26,7 @@ const (
 	terminalMaxUserIDLength = 128
 	terminalMaxSessionIDLen = 128
 	terminalMaxRequestIDLen = 128
-	terminalMaxSourceIPLen = 64
+	terminalMaxSourceIPLen  = 64
 )
 
 type terminalOpenRequest struct {
@@ -36,6 +36,7 @@ type terminalOpenRequest struct {
 	Role      string `json:"role"`
 	SourceIP  string `json:"sourceIp"`
 	Type      string `json:"type"`
+	SessionID string `json:"sessionId,omitempty"`
 	Cols      int    `json:"cols"`
 	Rows      int    `json:"rows"`
 }
@@ -67,6 +68,9 @@ func validateTerminalOpenRequest(request terminalOpenRequest) error {
 	}
 	if request.Type != terminalOpenMessage {
 		return fmt.Errorf("terminal open type is required")
+	}
+	if len(request.SessionID) > terminalMaxSessionIDLen {
+		return fmt.Errorf("sessionId must be at most 128 characters")
 	}
 	return validateTerminalSize(request.Cols, request.Rows)
 }
