@@ -16,11 +16,11 @@ UMask=0077
 StateDirectory=nexos-agent
 
 # Reduce unrelated kernel/filesystem exposure while retaining the access
-# needed by the current service.restart implementation.
+# needed by the current service.restart implementation and restricted PTY shell.
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
-ReadWritePaths=/DATA/nexos-mounts
+ReadWritePaths=/DATA/nexos-mounts /var/lib/nexos-shell
 ProtectHome=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
@@ -30,7 +30,7 @@ RestrictRealtime=yes
 RestrictSUIDSGID=yes
 RestrictNamespaces=yes
 
-# The current agent requires only a local Unix socket.
+# The current agent requires only local Unix sockets.
 PrivateNetwork=yes
 RestrictAddressFamilies=AF_UNIX
 
