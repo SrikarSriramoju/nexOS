@@ -5,14 +5,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
-import java.io.BufferedReader;
-import java.io.BufferedWriter;
 import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.io.InputStreamReader;
-import java.io.OutputStreamWriter;
 import java.net.StandardProtocolFamily;
 import java.net.UnixDomainSocketAddress;
 import java.nio.ByteBuffer;
@@ -66,8 +62,6 @@ public class TerminalAgentClient {
         private final SocketChannel channel;
         private final InputStream input;
         private final OutputStream output;
-        private final BufferedReader handshakeReader;
-        private final BufferedWriter handshakeWriter;
         private final Object writeLock = new Object();
         private volatile boolean closed;
 
@@ -75,8 +69,6 @@ public class TerminalAgentClient {
             this.channel = channel;
             this.input = Channels.newInputStream(channel);
             this.output = Channels.newOutputStream(channel);
-            this.handshakeReader = new BufferedReader(new InputStreamReader(input, StandardCharsets.UTF_8));
-            this.handshakeWriter = new BufferedWriter(new OutputStreamWriter(output, StandardCharsets.UTF_8));
         }
 
         private void open(TerminalTicket ticket, int cols, int rows) throws IOException {
@@ -98,16 +90,13 @@ public class TerminalAgentClient {
             request.put("cols", cols);
             request.put("rows", rows);
 
+            byte[] requestBytes = (request.toString() + "\n").getBytes(StandardCharsets.UTF_8);
             synchronized (writeLock) {
-                handshakeWriter.write(request.toString());
-                handshakeWriter.newLine();
-                handshakeWriter.flush();
+                output.write(requestBytes);
+                output.flush();
             }
 
-            String response = handshakeReader.readLine();
-            if (response == null || response.length() > 65536) {
-                throw new IOException("terminal agent did not return an open response");
-            }
+            String response = readLineBounded(input, 64 * 1024);
             JsonNode node = objectMapper.readTree(response);
             if (!"v1".equals(node.path("version").asText())
                     || !"open".equals(node.path("type").asText())
@@ -116,24 +105,43 @@ public class TerminalAgentClient {
             }
         }
 
+        private static String readLineBounded(InputStream input, int maxBytes) throws IOException {
+            byte[] buffer = new byte[maxBytes];
+            int count = 0;
+            while (count < maxBytes) {
+                int value = input.read();
+                if (value < 0) {
+                    throw new IOException("terminal agent connection closed during open handshake");
+                }
+                if (value == '\n') {
+                    return new String(buffer, 0, count, StandardCharsets.UTF_8);
+                }
+                buffer[count++] = (byte) value;
+            }
+            throw new IOException("terminal agent open response exceeds limit");
+        }
+
         public Frame readFrame() throws IOException {
-            byte[] header = input.readNBytes(FRAME_HEADER_SIZE);
-            if (header.length == 0) {
-                throw new IOException("terminal agent connection closed");
-            }
-            if (header.length != FRAME_HEADER_SIZE) {
-                throw new IOException("truncated terminal frame header");
-            }
+            byte[] header = readFully(FRAME_HEADER_SIZE);
             int kind = header[0] & 0xff;
             int length = ByteBuffer.wrap(header, 1, 4).order(ByteOrder.BIG_ENDIAN).getInt();
             if (kind == 0 || length < 0 || length > MAX_FRAME_PAYLOAD) {
                 throw new IOException("invalid terminal frame");
             }
-            byte[] payload = input.readNBytes(length);
-            if (payload.length != length) {
-                throw new IOException("truncated terminal frame payload");
+            return new Frame((byte) kind, readFully(length));
+        }
+
+        private byte[] readFully(int length) throws IOException {
+            byte[] result = new byte[length];
+            int offset = 0;
+            while (offset < length) {
+                int read = input.read(result, offset, length - offset);
+                if (read < 0) {
+                    throw new IOException("terminal agent connection closed during frame");
+                }
+                offset += read;
             }
-            return new Frame((byte) kind, payload);
+            return result;
         }
 
         public void writeFrame(byte kind, byte[] payload) throws IOException {
