@@ -112,10 +112,13 @@ func main() {
 
 	shutdown := make(chan struct{})
 	var wg sync.WaitGroup
+	var terminalAcceptWG sync.WaitGroup
 	registry := NewActionRegistry()
 	audit := NewAuditLogger(configuredAuditPath())
 	termManager := newTerminalManager(*terminalUser)
+	terminalAcceptWG.Add(1)
 	go func() {
+		defer terminalAcceptWG.Done()
 		for {
 			c, e := terminalListener.Accept()
 			if e != nil {
@@ -125,6 +128,12 @@ func main() {
 				default:
 					continue
 				}
+			}
+			select {
+			case <-shutdown:
+				_ = c.Close()
+				return
+			default:
 			}
 			wg.Add(1)
 			go func() {
@@ -146,6 +155,7 @@ func main() {
 		if err != nil {
 			select {
 			case <-shutdown:
+				terminalAcceptWG.Wait()
 				termManager.closeAll()
 				wg.Wait()
 				_ = os.Remove(*socketPath)

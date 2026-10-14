@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"net"
 	"testing"
 	"time"
 )
@@ -100,5 +101,59 @@ func TestTerminalIdleAndDimensionBoundsAreStable(t *testing.T) {
 		Payload: terminalPayload{Cols: 201, Rows: 24},
 	}) == nil {
 		t.Fatal("oversized terminal dimensions were accepted")
+	}
+}
+
+func TestTerminalFrameHandlesPartialUnixStreamReads(t *testing.T) {
+	a, b := net.Pipe()
+	defer a.Close()
+	defer b.Close()
+	go func() {
+		var h [5]byte
+		h[0] = 1
+		binary.BigEndian.PutUint32(h[1:], 5)
+		for _, x := range append(h[:], []byte("hello")...) {
+			_, _ = b.Write([]byte{x})
+		}
+	}()
+	typ, payload, err := readTerminalFrame(a)
+	if err != nil || typ != 1 || string(payload) != "hello" {
+		t.Fatalf("partial frame: type=%d payload=%q err=%v", typ, payload, err)
+	}
+}
+
+func TestTerminalDuplicateReservationDoesNotReleaseExistingOwner(t *testing.T) {
+	m := newTerminalManager(terminalShell)
+	if !m.reserve("u", "same") || m.reserve("u", "same") {
+		t.Fatal("duplicate reservation accepted")
+	}
+	if m.byUser["u"] != 1 {
+		t.Fatalf("duplicate changed quota: %d", m.byUser["u"])
+	}
+	m.release("u", "same")
+	if m.byUser["u"] != 0 || len(m.sessions) != 0 {
+		t.Fatalf("reservation not cleaned: %+v", m)
+	}
+}
+
+type shortTerminalWriter struct {
+	buffer bytes.Buffer
+}
+
+func (w *shortTerminalWriter) Write(data []byte) (int, error) {
+	if len(data) > 1 {
+		data = data[:1]
+	}
+	return w.buffer.Write(data)
+}
+
+func TestTerminalFrameWriterHandlesShortWrites(t *testing.T) {
+	var writer shortTerminalWriter
+	if err := writeTerminalFrame(&writer, 1, []byte("hello")); err != nil {
+		t.Fatal(err)
+	}
+	typ, payload, err := readTerminalFrame(&writer.buffer)
+	if err != nil || typ != 1 || string(payload) != "hello" {
+		t.Fatalf("short write round trip: type=%d payload=%q err=%v", typ, payload, err)
 	}
 }

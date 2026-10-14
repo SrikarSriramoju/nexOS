@@ -63,8 +63,9 @@ frontend/npm audit --omit=dev --audit-level=high        PASS (0 runtime vulnerab
 ```
 
 The Go tests cover terminal request validation, strict JSON framing, frame
-bounds, dimension limits, idle policy, and the four-session limit. The backend
-tests cover ticket expiry, single-use behavior, and resume-session metadata.
+bounds, short/partial writes, dimension limits, idle policy, process cleanup,
+and the four-session limit. The backend tests cover ticket expiry, single-use
+behavior, source binding, and resume-session metadata.
 
 ## Isolated VM verification
 

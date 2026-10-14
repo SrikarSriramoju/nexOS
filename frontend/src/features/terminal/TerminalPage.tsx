@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Plug, Trash2, Unplug } from 'lucide-react'
-import { Terminal as XTerm } from 'xterm'
+import { Terminal as XTerm } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
-import 'xterm/css/xterm.css'
+import '@xterm/xterm/css/xterm.css'
 import { apiClient } from '@/shared/api/client'
 import { useAuthStore } from '@/stores/authStore'
 
 const MAX_FRAME = 64 * 1024
+const MAX_BUFFERED = 256 * 1024
+const RETRY_GRACE = 30_000
 
 function frame(type: number, payload: Uint8Array = new Uint8Array()): ArrayBuffer {
   const result = new Uint8Array(5 + payload.length)
@@ -34,6 +36,8 @@ export function TerminalPage() {
   const connectRef = useRef<(resume: boolean) => Promise<void>>(async () => {})
   const retryUntil = useRef(0)
   const intentionalClose = useRef(false)
+  const connectTicket = useRef(0)
+  const exited = useRef(false)
   const [status, setStatus] = useState('Disconnected')
   const role = useAuthStore((state) => state.user?.role)
 
@@ -42,17 +46,18 @@ export function TerminalPage() {
     const t = terminal.current
     if (!ws || ws.readyState !== WebSocket.OPEN || !t) return
     const payload = new TextEncoder().encode(JSON.stringify({ cols: t.cols, rows: t.rows }))
-    ws.send(frame(2, payload))
+    if (ws.bufferedAmount <= MAX_BUFFERED) ws.send(frame(2, payload))
   }, [])
 
   const connect = useCallback(async (resume: boolean) => {
     if (intentionalClose.current || socket.current || !terminal.current) return
+    const ticket = ++connectTicket.current
     setStatus(resume ? 'Reconnecting…' : 'Authorizing…')
     try {
       const result = await apiClient.post<{ ticket: string }>('/api/terminal/ticket', resume && sessionId.current
         ? { sessionId: sessionId.current }
         : {})
-      if (intentionalClose.current) return
+      if (intentionalClose.current || ticket !== connectTicket.current) return
       const protocol = location.protocol === 'https:' ? 'wss' : 'ws'
       const ws = new WebSocket(`${protocol}://${location.host}/ws/terminal?ticket=${encodeURIComponent(result.ticket)}`)
       ws.binaryType = 'arraybuffer'
@@ -65,6 +70,7 @@ export function TerminalPage() {
         terminal.current?.focus()
       }
       ws.onmessage = (event) => {
+        if (socket.current !== ws) return
         if (typeof event.data === 'string') {
           try {
             const message = JSON.parse(event.data) as { type?: string; sessionId?: string }
@@ -80,16 +86,18 @@ export function TerminalPage() {
           ws.close()
           return
         }
-        if (decoded.type === 1) terminal.current?.write(new TextDecoder().decode(decoded.payload))
-        if (decoded.type === 4) setStatus('Shell exited')
+        if (decoded.type === 1) terminal.current?.write(decoded.payload)
+        if (decoded.type === 4) { exited.current = true; sessionId.current = null; retryUntil.current = 0; setStatus('Shell exited') }
       }
       ws.onerror = () => setStatus('Connection error')
       ws.onclose = () => {
+        if (socket.current !== ws) return
         if (socket.current === ws) socket.current = null
-        if (intentionalClose.current) {
+        if (intentionalClose.current || exited.current) {
           setStatus('Disconnected')
           return
         }
+        if (!retryUntil.current) retryUntil.current = Date.now() + RETRY_GRACE
         if (Date.now() < retryUntil.current) {
           setStatus('Reconnecting…')
           retryTimer.current = window.setTimeout(() => void connectRef.current(true), 1000)
@@ -98,25 +106,31 @@ export function TerminalPage() {
         }
       }
     } catch {
-      setStatus('Unable to start terminal')
+      if (intentionalClose.current || ticket !== connectTicket.current) return
+      if (!retryUntil.current) retryUntil.current = Date.now() + RETRY_GRACE
+      if (Date.now() < retryUntil.current) { setStatus('Reconnecting…'); retryTimer.current = window.setTimeout(() => void connectRef.current(resume), 1000) }
+      else setStatus('Unable to start terminal')
     }
   }, [sendResize])
 
   const disconnect = useCallback(() => {
     intentionalClose.current = true
+    connectTicket.current++
     if (retryTimer.current !== null) window.clearTimeout(retryTimer.current)
     retryTimer.current = null
     const ws = socket.current
     if (ws?.readyState === WebSocket.OPEN) ws.send(frame(3))
     ws?.close()
     socket.current = null
+    sessionId.current = null
     setStatus('Disconnected')
   }, [])
 
   useEffect(() => {
     if (role !== 'ADMIN' || !container.current) return
     intentionalClose.current = false
-    retryUntil.current = Date.now() + 30_000
+    retryUntil.current = 0
+    exited.current = false
     const t = new XTerm({ convertEol: true, cursorBlink: true, scrollback: 2000, theme: { background: '#111827' } })
     const addon = new FitAddon()
     t.loadAddon(addon)
@@ -124,7 +138,7 @@ export function TerminalPage() {
     terminal.current = t
     fit.current = addon
     connectRef.current = connect
-    const input = t.onData((value) => socket.current?.readyState === WebSocket.OPEN && socket.current.send(frame(1, new TextEncoder().encode(value))))
+    const input = t.onData((value) => { const ws = socket.current; const payload = new TextEncoder().encode(value); if (ws?.readyState === WebSocket.OPEN && ws.bufferedAmount <= MAX_BUFFERED && payload.length <= MAX_FRAME) ws.send(frame(1, payload)) })
     const resized = t.onResize(() => sendResize())
     const observer = new ResizeObserver(() => {
       addon.fit()
@@ -161,7 +175,7 @@ export function TerminalPage() {
         <div className="mb-3 flex items-center justify-end gap-2">
           <button onClick={() => terminal.current?.clear()} className="rounded-lg p-2 text-nexos-text-secondary hover:bg-nexos-elevated hover:text-nexos-text-primary" title="Clear terminal" aria-label="Clear terminal"><Trash2 className="h-4 w-4" /></button>
           <button onClick={disconnect} className="rounded-lg p-2 text-nexos-text-secondary hover:bg-nexos-elevated hover:text-nexos-text-primary" title="Disconnect terminal" aria-label="Disconnect terminal"><Unplug className="h-4 w-4" /></button>
-          <button onClick={() => { intentionalClose.current = false; retryUntil.current = Date.now() + 30_000; void connect(Boolean(sessionId.current)) }} className="rounded-lg p-2 text-nexos-text-secondary hover:bg-nexos-elevated hover:text-nexos-text-primary" title="Reconnect terminal" aria-label="Reconnect terminal"><Plug className="h-4 w-4" /></button>
+          <button onClick={() => { intentionalClose.current = false; exited.current = false; retryUntil.current = Date.now() + RETRY_GRACE; void connect(Boolean(sessionId.current)) }} className="rounded-lg p-2 text-nexos-text-secondary hover:bg-nexos-elevated hover:text-nexos-text-primary" title="Reconnect terminal" aria-label="Reconnect terminal"><Plug className="h-4 w-4" /></button>
         </div>
         <div ref={container} className="h-[60vh] min-h-80 overflow-hidden rounded-lg bg-[#111827] p-2 text-left" />
       </section>

@@ -47,16 +47,20 @@ type terminalResponse struct {
 	Error     *ErrorResponse    `json:"error,omitempty"`
 }
 type terminalManager struct {
-	mu          sync.Mutex
-	byUser      map[string]int
-	sessions    map[string]struct{}
-	connections map[string]net.Conn
-	shell       string
+	mu           sync.Mutex
+	byUser       map[string]int
+	sessions     map[string]struct{}
+	sessionUsers map[string]string
+	connections  map[string]net.Conn
+	shell        string
 }
 
 func newTerminalManager(shell string) *terminalManager {
-	return &terminalManager{byUser: map[string]int{}, sessions: map[string]struct{}{}, connections: map[string]net.Conn{}, shell: shell}
+	return &terminalManager{byUser: map[string]int{}, sessions: map[string]struct{}{}, sessionUsers: map[string]string{}, connections: map[string]net.Conn{}, shell: shell}
 }
+
+const terminalGlobalLimit = 32
+
 func (m *terminalManager) acquire(user string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -66,10 +70,31 @@ func (m *terminalManager) acquire(user string) bool {
 	m.byUser[user]++
 	return true
 }
+
+// reserve checks the session identity and quota in one critical section.  A
+// failed duplicate must not consume (or release) somebody else's reservation.
+func (m *terminalManager) reserve(user, id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, exists := m.sessions[id]; exists || m.byUser[user] >= 4 || len(m.sessions) >= terminalGlobalLimit {
+		return false
+	}
+	m.sessions[id] = struct{}{}
+	m.sessionUsers[id] = user
+	m.byUser[user]++
+	return true
+}
 func (m *terminalManager) release(user, id string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.byUser[user] > 0 {
+	if owner, exists := m.sessionUsers[id]; exists {
+		user = owner
+		delete(m.sessionUsers, id)
+		if m.byUser[user] > 0 {
+			m.byUser[user]--
+		}
+	} else if m.byUser[user] > 0 {
+		// Compatibility for acquire/release callers which do not register an id.
 		m.byUser[user]--
 	}
 	delete(m.sessions, id)
@@ -120,11 +145,24 @@ func writeTerminalFrame(w io.Writer, typ byte, b []byte) error {
 	var h [5]byte
 	h[0] = typ
 	binary.BigEndian.PutUint32(h[1:], uint32(len(b)))
-	if _, e := w.Write(h[:]); e != nil {
-		return e
+	if err := writeTerminalAll(w, h[:]); err != nil {
+		return err
 	}
-	_, e := w.Write(b)
-	return e
+	return writeTerminalAll(w, b)
+}
+
+func writeTerminalAll(w io.Writer, data []byte) error {
+	for len(data) > 0 {
+		n, err := w.Write(data)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return io.ErrShortWrite
+		}
+		data = data[n:]
+	}
+	return nil
 }
 func readTerminalFrame(r io.Reader) (byte, []byte, error) {
 	var h [5]byte
@@ -168,7 +206,7 @@ func readTerminalOpen(r io.Reader) (terminalOpen, error) {
 
 func handleTerminalConnection(conn net.Conn, manager *terminalManager, audit *AuditLogger, allowedUID uint32) {
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(readTimeout))
+	_ = conn.SetReadDeadline(time.Now().Add(readTimeout))
 	u, ok := conn.(*net.UnixConn)
 	if !ok {
 		return
@@ -187,23 +225,14 @@ func handleTerminalConnection(conn net.Conn, manager *terminalManager, audit *Au
 		log.Printf("terminal open validation rejected: %v", validationErr)
 		return
 	}
-	if !manager.acquire(req.UserID) {
-		_ = writeTerminalResponse(conn, req.RequestID, "session limit", false)
-		return
-	}
 	id := req.Payload.SessionID
 	if id == "" {
 		id = req.RequestID
 	}
-	manager.mu.Lock()
-	if _, exists := manager.sessions[id]; exists {
-		manager.mu.Unlock()
-		manager.release(req.UserID, id)
-		_ = writeTerminalResponse(conn, req.RequestID, "session already exists", false)
+	if !manager.reserve(req.UserID, id) {
+		_ = writeTerminalResponse(conn, req.RequestID, "session limit", false)
 		return
 	}
-	manager.sessions[id] = struct{}{}
-	manager.mu.Unlock()
 	manager.registerConnection(id, conn)
 	defer manager.release(req.UserID, id)
 	if err := audit.Record(AuditEvent{RequestID: req.RequestID, Action: req.Action, UserID: req.UserID, Role: req.Role, PeerPID: peer.PID, PeerUID: peer.UID, PeerGID: peer.GID, Phase: "before", Outcome: "accepted", Target: id}); err != nil {
@@ -233,6 +262,9 @@ func handleTerminalConnection(conn net.Conn, manager *terminalManager, audit *Au
 		"TERM=xterm-256color",
 		"LANG=C.UTF-8",
 	}
+	// pty.StartWithSize establishes the child session/process group. Adding
+	// Setpgid here conflicts with the systemd RestrictSUIDSGID boundary and
+	// causes fork/exec to fail with EPERM in the hardened service.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(nuid), Gid: uint32(ngid)}}
 	pt, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: req.Payload.Cols, Rows: req.Payload.Rows})
 	if err != nil {
@@ -243,10 +275,14 @@ func handleTerminalConnection(conn net.Conn, manager *terminalManager, audit *Au
 	}
 	defer pt.Close()
 	if err := writeTerminalResponse(conn, req.RequestID, "", true, id); err != nil {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		_ = cmd.Process.Kill()
 		return
 	}
+	_ = conn.SetReadDeadline(time.Time{})
 	terminate := func() {
-		if err := cmd.Process.Kill(); err != nil {
+		if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil {
+			_ = cmd.Process.Kill()
 			log.Printf("terminal process termination failed request=%s: %v", req.RequestID, err)
 		}
 		_ = pt.Close()
@@ -256,7 +292,10 @@ func handleTerminalConnection(conn net.Conn, manager *terminalManager, audit *Au
 	writeFrame := func(typ byte, payload []byte) error {
 		writeMu.Lock()
 		defer writeMu.Unlock()
-		return writeTerminalFrame(conn, typ, payload)
+		_ = conn.SetWriteDeadline(time.Now().Add(readTimeout))
+		err := writeTerminalFrame(conn, typ, payload)
+		_ = conn.SetWriteDeadline(time.Time{})
+		return err
 	}
 	waitDone := make(chan int, 1)
 	go func() { _ = cmd.Wait(); waitDone <- cmd.ProcessState.ExitCode() }()
@@ -275,7 +314,7 @@ func handleTerminalConnection(conn net.Conn, manager *terminalManager, audit *Au
 		}
 	}()
 	for {
-		_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+		_ = conn.SetReadDeadline(time.Now().Add(terminalIdle))
 		typ, p, e := readTerminalFrame(conn)
 		if e != nil {
 			if netErr, ok := e.(net.Error); ok && netErr.Timeout() {
@@ -341,9 +380,8 @@ func writeTerminalResponse(w io.Writer, requestID, msg string, ok bool, sessionI
 	b, _ := json.Marshal(r)
 	var h [4]byte
 	binary.BigEndian.PutUint32(h[:], uint32(len(b)))
-	_, e := w.Write(h[:])
-	if e == nil {
-		_, e = w.Write(b)
+	if err := writeTerminalAll(w, h[:]); err != nil {
+		return err
 	}
-	return e
+	return writeTerminalAll(w, b)
 }
