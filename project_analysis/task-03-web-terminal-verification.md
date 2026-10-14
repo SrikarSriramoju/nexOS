@@ -31,7 +31,8 @@ backend audit JSONL file.
 ## Security checks
 
 - The ticket endpoint rejects unauthenticated callers and non-Admin callers.
-- Tickets expire after ten seconds and are removed on first consumption.
+- Tickets expire after ten seconds, are removed on first consumption, are
+  bound to the issuing source IP, and are capped at 256 pending tickets.
 - WebSocket origins are explicit and configurable through
   `NEXOS_ALLOWED_ORIGINS`; no wildcard origin is used.
 - The WebSocket cannot supply identity, role, or a shell command. Identity and
