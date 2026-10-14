@@ -17,13 +17,14 @@ class TerminalTicketServiceTest {
         TerminalTicketService service = new TerminalTicketService(Clock.fixed(NOW, ZoneOffset.UTC));
         User user = User.builder().id(7L).username("admin").role("ADMIN").build();
 
-        String value = service.issue(user, "session-123");
+        String value = service.issue(user, "session-123", "127.0.0.1");
         TerminalTicketService.Ticket ticket = service.consume(value);
 
         assertNotNull(ticket);
         assertEquals(7L, ticket.userId());
         assertEquals("admin", ticket.username());
         assertEquals("session-123", ticket.resumeSessionId());
+        assertEquals("127.0.0.1", ticket.sourceIp());
         assertNull(service.consume(value));
     }
 
@@ -33,7 +34,7 @@ class TerminalTicketServiceTest {
         TerminalTicketService service = new TerminalTicketService(clock);
         User user = User.builder().id(7L).username("admin").role("ADMIN").build();
 
-        String value = service.issue(user);
+        String value = service.issue(user, null, "127.0.0.1");
         clock.advanceSeconds(11);
 
         assertNull(service.consume(value));

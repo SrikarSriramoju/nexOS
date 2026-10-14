@@ -54,7 +54,7 @@ public class TerminalWebSocketHandler extends BinaryWebSocketHandler {
     public void afterConnectionEstablished(WebSocketSession websocket) {
         String ticketValue = query(websocket.getUri() == null ? null : websocket.getUri().getQuery(), "ticket");
         TerminalTicketService.Ticket ticket = tickets.consume(ticketValue);
-        if (ticket == null || !"ADMIN".equals(ticket.role())) {
+        if (ticket == null || !"ADMIN".equals(ticket.role()) || !ticket.sourceIp().equals(source(websocket))) {
             log.warn("Rejected terminal WebSocket ticket");
             closeQuietly(websocket, CloseStatus.POLICY_VIOLATION);
             return;
@@ -94,7 +94,10 @@ public class TerminalWebSocketHandler extends BinaryWebSocketHandler {
             return;
         }
         try {
-            bridge.forward(message.getPayload().array());
+            var payload = message.getPayload().slice();
+            byte[] bytes = new byte[payload.remaining()];
+            payload.get(bytes);
+            bridge.forward(bytes);
         } catch (IOException ex) {
             bridge.closeNow("write_failed");
         }

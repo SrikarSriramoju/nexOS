@@ -8,6 +8,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.bind.annotation.RequestBody;
+import jakarta.servlet.http.HttpServletRequest;
 
 import java.util.Map;
 
@@ -19,6 +20,7 @@ public class TerminalController {
 
     @PostMapping("/ticket")
     public ResponseEntity<?> ticket(Authentication authentication,
+                                    HttpServletRequest httpRequest,
                                     @RequestBody(required = false) TicketRequest request) {
         if (authentication == null || !authentication.getAuthorities().stream().anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN"))) {
             return ResponseEntity.status(403).body(Map.of("error", "Forbidden"));
@@ -28,7 +30,15 @@ public class TerminalController {
                 || !resumeSessionId.matches("[A-Za-z0-9-]+"))) {
             return ResponseEntity.badRequest().body(Map.of("error", "Invalid terminal session"));
         }
-        return ResponseEntity.ok(Map.of("ticket", tickets.issue((User) authentication.getPrincipal(), resumeSessionId), "expiresIn", 10));
+        try {
+            String sourceIp = httpRequest == null ? null : httpRequest.getRemoteAddr();
+            if (sourceIp == null || sourceIp.isBlank()) {
+                return ResponseEntity.badRequest().body(Map.of("error", "Terminal source is unavailable"));
+            }
+            return ResponseEntity.ok(Map.of("ticket", tickets.issue((User) authentication.getPrincipal(), resumeSessionId, sourceIp), "expiresIn", 10));
+        } catch (IllegalStateException ex) {
+            return ResponseEntity.status(429).body(Map.of("error", "Too many terminal tickets"));
+        }
     }
 
     public record TicketRequest(String sessionId) {}
