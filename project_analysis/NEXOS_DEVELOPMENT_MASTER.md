@@ -136,7 +136,7 @@ The repository already contained substantial implementation when development res
 | 3 | File Security Hardening & Audit | VERIFIED |
 | 4 | System / Storage / Network / Settings / Hardware | VERIFIED |
 | 5 | Privileged nexos-agent | IN PROGRESS |
-| 6 | Web Terminal | PLANNED |
+| 6 | Web Terminal | VERIFIED |
 | 7 | Agent-backed Storage & Network | PLANNED |
 | 8 | Docker & App Store Hardening | PLANNED |
 | 9 | Monitoring / Notifications / Backups | PLANNED |
@@ -1003,7 +1003,7 @@ Phase 5 is not complete after Stage 3. The next work is incremental privileged-o
 
 ### 20.1 Stage 4 — Additional Privileged Operations
 
-Status: PLANNED
+Status: IN PROGRESS — Stage 4C verified; Stage 4D runtime gate remains isolated-only
 
 Initial safe sequence:
 
@@ -1053,7 +1053,7 @@ Every privileged mutation must record:
 
 # 21. Phase 6 — Web Terminal
 
-Status: PLANNED
+Status: VERIFIED for the implemented v1 scope
 
 ## Objective
 
@@ -1092,6 +1092,12 @@ Provide a secure browser terminal using xterm.js, authenticated WebSocket transp
 - restricted non-root shell
 
 The terminal must never become an unrestricted root shell.
+
+## Verification evidence
+
+See `project_analysis/task-03-web-terminal-verification.md` for the exact
+automated commands, isolated-VM runtime evidence, socket/capability checks,
+audit records, and known production-gate boundary.
 
 ---
 

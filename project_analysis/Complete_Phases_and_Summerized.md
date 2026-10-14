@@ -210,11 +210,13 @@ The agent must never expose `exec(anyString)`, `sh -c` with user-controlled inpu
 
 ### Resumed Phase 6 — Web Terminal
 
-**Status: PLANNED**
+**Status: VERIFIED**
 
 **Goal:** Provide a real browser terminal using xterm.js + authenticated WebSocket + real PTY allocation through `nexos-agent`.
 
 **Primary task:** `task-03-web-terminal.md`
+
+**Verification report:** `task-03-web-terminal-verification.md`
 
 **Dependencies:** Resumed Phase 5 (`nexos-agent`).
 
@@ -278,7 +280,7 @@ Phase 5  nexos-agent                               IN PROGRESS
    ├─ Stage 3                                   VERIFIED
    └─ Stage 4                                   VERIFIED (standalone mount worker)
    ↓
-Phase 6  Web Terminal                              PLANNED
+Phase 6  Web Terminal                              VERIFIED
    ↓
 Phase 7  Privileged Storage/Network                PLANNED
    ↓
@@ -303,7 +305,7 @@ Phase 12 AI ops assistant                          PLANNED
 | Phase 3 | `task-05-file-service-hardening-audit.md` | VERIFIED |
 | Phase 4 | `task-02-system-storage-network-settings-pages.md` | VERIFIED |
 | Phase 5 | `task-04-nexos-agent.md` | IN PROGRESS |
-| Phase 6 | `task-03-web-terminal.md` | PLANNED |
+| Phase 6 | `task-03-web-terminal.md` + `task-03-web-terminal-verification.md` | VERIFIED |
 | Phase 7 | `task-02` + `task-04` + architecture docs | PLANNED |
 | Phase 8 | `task-08-docker-socket-security.md` + architecture 05/07 | PLANNED |
 | Phase 9 | architecture 08 | PLANNED |
@@ -324,11 +326,11 @@ Do not mark a phase `VERIFIED` simply because files were created.
 
 ## 8. Current Resume Point
 
-**Resumed Phase 5 — privileged `nexos-agent`, Stage 4 — Additional Privileged Operations** is the next active development stage.
+**Resumed Phase 5 — privileged `nexos-agent`, Stage 4 — Additional Privileged Operations** remains the active upstream phase. Stage 4C network configuration is verified; Stage 4D power operations are implemented and unit-tested, with successful power-state execution intentionally restricted to an isolated-VM gate.
 
-Stage 3 (production OS peer identity) is VERIFIED. The first Stage 4 operation is planned as a narrowly constrained `mount` handler, followed by `unmount`, network changes, reboot/shutdown, and then PTY/session infrastructure.
+Stage 3 (production OS peer identity) and Stage 4C network configuration are VERIFIED. Stage 4D power operations are implemented and unit-tested; successful reboot/poweroff remains an explicitly isolated runtime gate.
 
-Phase 6 — Web Terminal remains downstream of Phase 5 and is not the immediate next implementation stage.
+Phase 6 — Web Terminal is verified for the implemented v1 scope. Production TLS/reverse-proxy and 2FA controls remain in the later production security gate.
 
 ## 9. Decision Rule for Future Agents
 
@@ -348,4 +350,3 @@ Which security design wins when documents conflict?
 
 This is the intended documentation contract for resumed NexOS development.
 ## Stage 3 Status: VERIFIED
-

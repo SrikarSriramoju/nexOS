@@ -35,10 +35,10 @@ type mountWorkerData struct {
 }
 
 type mountWorkerResponse struct {
-	Version   string          `json:"version"`
-	RequestID string          `json:"requestId"`
-	Status    string          `json:"status"`
-	Error     *string         `json:"error"`
+	Version   string           `json:"version"`
+	RequestID string           `json:"requestId"`
+	Status    string           `json:"status"`
+	Error     *string          `json:"error"`
 	Data      *mountWorkerData `json:"data,omitempty"`
 }
 
@@ -88,7 +88,7 @@ func (c *unixMountWorkerClient) Mount(ctx context.Context, request mountWorkerRe
 	}
 
 	if err := json.NewEncoder(conn).Encode(request); err != nil {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || isMountWorkerTimeout(err) {
 			return nil, &actionError{code: errTimeout, message: "mount worker request timed out"}
 		}
 		return nil, &actionError{code: errOperationFailed, message: "failed to send mount worker request"}
@@ -99,6 +99,9 @@ func (c *unixMountWorkerClient) Mount(ctx context.Context, request mountWorkerRe
 		return nil, &actionError{code: errInternalError, message: "mount worker connection is not a Unix socket"}
 	}
 	if err := unixConn.CloseWrite(); err != nil {
+		if ctx.Err() != nil || isMountWorkerTimeout(err) {
+			return nil, &actionError{code: errTimeout, message: "mount worker request timed out"}
+		}
 		return nil, &actionError{code: errOperationFailed, message: "failed to close mount worker request"}
 	}
 
@@ -162,16 +165,79 @@ func normalizeWorkerErrorCode(code string) string {
 }
 
 func (c *unixMountWorkerClient) Unmount(ctx context.Context, request mountWorkerRequest) (map[string]any, error) {
- if ctx==nil{return nil,&actionError{code:errInternalError,message:"mount worker context is nil"}}
- conn,err:=c.dial(ctx,"unix",c.socketPath);if err!=nil{if ctx.Err()!=nil{return nil,&actionError{code:errTimeout,message:"mount worker connection timed out"}};return nil,&actionError{code:errOperationFailed,message:"mount worker is unavailable"}}
- defer conn.Close(); deadline:=time.Now().Add(mountWorkerIOTimeout);if d,ok:=ctx.Deadline();ok&&d.Before(deadline){deadline=d};if err:=conn.SetDeadline(deadline);err!=nil{return nil,&actionError{code:errInternalError,message:"failed to set mount worker deadline"}}
- if err:=json.NewEncoder(conn).Encode(request);err!=nil{return nil,&actionError{code:errOperationFailed,message:"failed to send mount worker request"}}
- uconn,ok:=conn.(unixWriteCloser);if !ok{return nil,&actionError{code:errInternalError,message:"mount worker connection is not a Unix socket"}};if err:=uconn.CloseWrite();err!=nil{return nil,&actionError{code:errOperationFailed,message:"failed to close mount worker request"}}
- var response unmountWorkerResponse;if err:=json.NewDecoder(bufio.NewReader(conn)).Decode(&response);err!=nil{if ctx.Err()!=nil{return nil,&actionError{code:errTimeout,message:"mount worker response timed out"}};return nil,&actionError{code:errOperationFailed,message:"invalid mount worker response"}}
- if response.Version!=mountWorkerProtocolVersion||response.RequestID!=request.RequestID{return nil,&actionError{code:errOperationFailed,message:"mount worker response identity mismatch"}}
- if response.Status!=mountWorkerStatusSuccess{code:=errOperationFailed;if response.Error!=nil{code=normalizeWorkerErrorCode(*response.Error)};return nil,&actionError{code:code,message:"mount worker rejected the request"}}
- if response.Data==nil||response.Data.Mounted{return nil,&actionError{code:errInternalError,message:"mount worker returned an invalid unmount success response"}}
- return map[string]any{"device":response.Data.Device,"resolvedDevice":response.Data.ResolvedDevice,"mountPoint":response.Data.MountPoint,"filesystem":response.Data.FileSystem,"mounted":response.Data.Mounted},nil
+	if ctx == nil {
+		return nil, &actionError{code: errInternalError, message: "mount worker context is nil"}
+	}
+	conn, err := c.dial(ctx, "unix", c.socketPath)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, &actionError{code: errTimeout, message: "mount worker connection timed out"}
+		}
+		return nil, &actionError{code: errOperationFailed, message: "mount worker is unavailable"}
+	}
+	defer conn.Close()
+	deadline := time.Now().Add(mountWorkerIOTimeout)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	if err := conn.SetDeadline(deadline); err != nil {
+		return nil, &actionError{code: errInternalError, message: "failed to set mount worker deadline"}
+	}
+	if err := json.NewEncoder(conn).Encode(request); err != nil {
+		if ctx.Err() != nil || isMountWorkerTimeout(err) {
+			return nil, &actionError{code: errTimeout, message: "mount worker request timed out"}
+		}
+		return nil, &actionError{code: errOperationFailed, message: "failed to send mount worker request"}
+	}
+	uconn, ok := conn.(unixWriteCloser)
+	if !ok {
+		return nil, &actionError{code: errInternalError, message: "mount worker connection is not a Unix socket"}
+	}
+	if err := uconn.CloseWrite(); err != nil {
+		if ctx.Err() != nil || isMountWorkerTimeout(err) {
+			return nil, &actionError{code: errTimeout, message: "mount worker request timed out"}
+		}
+		return nil, &actionError{code: errOperationFailed, message: "failed to close mount worker request"}
+	}
+	var response unmountWorkerResponse
+	if err := json.NewDecoder(bufio.NewReader(conn)).Decode(&response); err != nil {
+		if ctx.Err() != nil {
+			return nil, &actionError{code: errTimeout, message: "mount worker response timed out"}
+		}
+		return nil, &actionError{code: errOperationFailed, message: "invalid mount worker response"}
+	}
+	if response.Version != mountWorkerProtocolVersion || response.RequestID != request.RequestID {
+		return nil, &actionError{code: errOperationFailed, message: "mount worker response identity mismatch"}
+	}
+	if response.Status != mountWorkerStatusSuccess {
+		code := errOperationFailed
+		if response.Error != nil {
+			code = normalizeWorkerErrorCode(*response.Error)
+		}
+		return nil, &actionError{code: code, message: "mount worker rejected the request"}
+	}
+	if response.Data == nil || response.Data.Mounted {
+		return nil, &actionError{code: errInternalError, message: "mount worker returned an invalid unmount success response"}
+	}
+	return map[string]any{"device": response.Data.Device, "resolvedDevice": response.Data.ResolvedDevice, "mountPoint": response.Data.MountPoint, "filesystem": response.Data.FileSystem, "mounted": response.Data.Mounted}, nil
 }
-type unmountWorkerData struct{Device string `json:"device"`;ResolvedDevice string `json:"resolvedDevice"`;FileSystem string `json:"filesystem"`;MountPoint string `json:"mountPoint"`;Mounted bool `json:"mounted"`}
-type unmountWorkerResponse struct{Version string `json:"version"`;RequestID string `json:"requestId"`;Status string `json:"status"`;Error *string `json:"error"`;Data *unmountWorkerData `json:"data,omitempty"`}
+
+func isMountWorkerTimeout(err error) bool {
+	netErr, ok := err.(net.Error)
+	return ok && netErr.Timeout()
+}
+
+type unmountWorkerData struct {
+	Device         string `json:"device"`
+	ResolvedDevice string `json:"resolvedDevice"`
+	FileSystem     string `json:"filesystem"`
+	MountPoint     string `json:"mountPoint"`
+	Mounted        bool   `json:"mounted"`
+}
+type unmountWorkerResponse struct {
+	Version   string             `json:"version"`
+	RequestID string             `json:"requestId"`
+	Status    string             `json:"status"`
+	Error     *string            `json:"error"`
+	Data      *unmountWorkerData `json:"data,omitempty"`
+}

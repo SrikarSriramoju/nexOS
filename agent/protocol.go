@@ -17,11 +17,11 @@ const (
 // Registered actions are intentionally kept explicit. Adding an action here
 // must be accompanied by its schema, authorization, audit, and tests.
 const (
-	actionPing           = "ping"
-	actionServiceRestart = "service.restart"
-	actionMount           = "mount"
-	actionUnmount         = "unmount"
-	actionSystemReboot = "system.reboot"
-	actionSystemShutdown = "system.shutdown"
+	actionPing             = "ping"
+	actionServiceRestart   = "service.restart"
+	actionMount            = "mount"
+	actionUnmount          = "unmount"
+	actionSystemReboot     = "system.reboot"
+	actionSystemShutdown   = "system.shutdown"
 	actionNetworkConfigure = "network.configure"
 )

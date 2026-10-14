@@ -186,3 +186,39 @@ The external architecture maps these operations to versioned routes such as `/v1
 `v1` is the protocol version in the envelope. Changes that alter field meaning, remove required fields, change error semantics, or break existing clients require a new protocol version rather than silently changing `v1` behavior.
 
 Adding a new action does not by itself require a new protocol version, provided the existing envelope and error contract remain compatible.
+
+## Terminal stream protocol
+
+Interactive terminals use `/run/nexos-terminal.sock`, still AF_UNIX-only and
+restricted to the trusted `nexos-backend` peer through `SO_PEERCRED` and socket
+mode `0660`.
+
+The first message is a four-byte big-endian length followed by one JSON open
+request. The response uses the same framing:
+
+```json
+{
+  "version": "v1",
+  "requestId": "...",
+  "userId": "admin",
+  "role": "Admin",
+  "action": "terminal.open",
+  "payload": { "cols": 120, "rows": 40, "sessionId": "optional" }
+}
+```
+
+After a successful response, both directions use a one-byte type, four-byte
+big-endian length, and a payload limited to 64 KiB:
+
+| Direction | Type | Payload |
+|---|---:|---|
+| backend → agent | 1 | PTY input bytes |
+| backend → agent | 2 | `{ "cols": 1..200, "rows": 1..100 }` |
+| backend → agent | 3 | empty close frame |
+| agent → backend | 1 | PTY output bytes |
+| agent → backend | 4 | `{ "code": number }` process exit |
+
+Terminal sessions are Admin-only, run `/bin/bash --noprofile --norc -i` as the
+non-root `nexos-shell` account with a fixed minimal environment, enforce a
+four-session per-user limit, and close after fifteen minutes without client
+input. Session open and close events are written to the agent audit log.

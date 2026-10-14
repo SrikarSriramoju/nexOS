@@ -10,7 +10,7 @@ const navigation = [
   { name: 'Apps', href: '/apps', icon: Store },
   { name: 'Docker', href: '/docker', icon: Container },
   { name: 'Files', href: '/files', icon: FolderKanban },
-  { name: 'Terminal', href: '/terminal', icon: Terminal },
+  { name: 'Terminal', href: '/terminal', icon: Terminal, adminOnly: true },
   { name: 'System', href: '/system', icon: Server },
   { name: 'Storage', href: '/storage', icon: HardDrive },
   { name: 'Network', href: '/network', icon: Network },
@@ -31,7 +31,7 @@ interface SidebarProps {
 export function Sidebar({ isCollapsed, onToggle, className = '' }: SidebarProps) {
   const location = useLocation()
   const role = useAuthStore((state) => state.user?.role)
-  const visibleNavigation = navigation.filter((item) => !item.adminOnly || role === 'ADMIN' || role === 'OPERATOR')
+  const visibleNavigation = navigation.filter((item) => !item.adminOnly || role === 'ADMIN')
 
   return (
     <aside className={`fixed left-0 top-0 z-40 h-screen bg-nexos-surface border-r border-nexos-border transition-all duration-300 flex flex-col ${isCollapsed ? 'w-16' : 'w-64'} ${className}`}>

@@ -46,11 +46,11 @@ type UnmountData struct {
 }
 
 type UnmountResponse struct {
-	Version   string        `json:"version"`
-	RequestID string        `json:"requestId"`
-	Status    string        `json:"status"`
-	Error     *string       `json:"error"`
-	Data      *UnmountData  `json:"data,omitempty"`
+	Version   string       `json:"version"`
+	RequestID string       `json:"requestId"`
+	Status    string       `json:"status"`
+	Error     *string      `json:"error"`
+	Data      *UnmountData `json:"data,omitempty"`
 }
 
 const (

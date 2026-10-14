@@ -1,8 +1,10 @@
 # NexOS Privileged Agent
 
-## Phase 5 — Stage 1
+## Phase 5 — Privileged agent
 
-Stage 1 establishes the smallest possible `nexos-agent` foundation. It is intentionally limited to protocol and transport infrastructure; it does not perform privileged Linux operations.
+The agent provides the versioned Unix-socket RPC boundary and the narrowly
+scoped privileged operations documented in `PROTOCOL.md`. Interactive PTYs use
+a separate AF_UNIX stream so terminal bytes do not share ordinary RPC framing.
 
 ### Current capabilities
 
@@ -20,8 +22,9 @@ Stage 1 establishes the smallest possible `nexos-agent` foundation. It is intent
 - Exactly one JSON request object accepted per connection.
 - Request validation for protocol version, request ID, action and caller ID length.
 - Structured errors.
-- Only `ping` is implemented in Stage 1.
-- All other actions return `NOT_IMPLEMENTED` rather than executing anything.
+- Privileged actions are explicit, validated, audited, and delegated to
+  constrained workers where required.
+- The terminal stream is Admin-only and starts a non-root `nexos-shell` PTY.
 
 ### Request envelope
 
@@ -50,19 +53,12 @@ Stage 1 establishes the smallest possible `nexos-agent` foundation. It is intent
 
 ### Security boundary
 
-Stage 1 deliberately contains:
-
-- no shell execution
-- no `exec.Command`
-- no reboot/shutdown
-- no mount/unmount
-- no network configuration
-- no package installation
-- no systemd control
-- no PTY allocation
-- no TCP listener
-
-Those capabilities will only be introduced after the protocol, validation and testing foundation is stable.
+The agent never accepts a shell command or executable path from a request. Its
+interactive terminal exception is a fixed `/bin/bash --noprofile --norc -i`
+child started with a fixed minimal environment and credentials for the
+non-root `nexos-shell` user. It enforces bounded frames, Admin authorization,
+four sessions per user, a fifteen-minute input-idle timeout, and audit events.
+There is no TCP listener.
 
 ## Local development
 
@@ -80,4 +76,6 @@ For a safe local socket test without `/run` privileges:
 ./nexos-agent --socket=/tmp/nexos-agent.sock
 ```
 
-The default production socket remains `/run/nexos-agent.sock` and will later be managed by systemd.
+The default production sockets are `/run/nexos-agent.sock` and
+`/run/nexos-terminal.sock`; both are managed by systemd and restricted to the
+trusted backend peer.

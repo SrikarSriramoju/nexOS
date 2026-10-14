@@ -21,8 +21,12 @@ func authorizeAction(request Request) error {
 	case actionPing:
 		return nil
 	case actionServiceRestart:
-		if !isDefinedRole(request.Role) { return unauthorizedError("caller role is required for this action") }
-		if request.Role != string(RoleAdmin) && request.Role != string(RoleOperator) { return forbiddenError("caller role is not permitted for this action") }
+		if !isDefinedRole(request.Role) {
+			return unauthorizedError("caller role is required for this action")
+		}
+		if request.Role != string(RoleAdmin) && request.Role != string(RoleOperator) {
+			return forbiddenError("caller role is not permitted for this action")
+		}
 		return nil
 	case actionMount, actionUnmount, actionNetworkConfigure, actionSystemReboot, actionSystemShutdown:
 		if !isDefinedRole(request.Role) {

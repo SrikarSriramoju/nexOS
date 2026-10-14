@@ -21,9 +21,9 @@ import (
 )
 
 const (
-	protocolVersion = "v1"
-	maxRequestSize = 64 * 1024
-	readTimeout    = 5 * time.Second
+	protocolVersion    = "v1"
+	maxRequestSize     = 64 * 1024
+	readTimeout        = 5 * time.Second
 	defaultSocketGroup = "nexos-agent-clients"
 )
 
@@ -51,12 +51,17 @@ type ErrorResponse struct {
 
 func main() {
 	socketPath := flag.String("socket", "/run/nexos-agent.sock", "Unix domain socket path")
+	terminalPath := flag.String("terminal-socket", terminalSocketPath, "Unix terminal stream socket path")
+	terminalUser := flag.String("terminal-user", terminalShell, "Restricted Unix user for terminal sessions")
 	socketGroup := flag.String("socket-group", defaultSocketGroup, "Unix socket group")
 	allowedPeerUser := flag.String("allowed-peer-user", "", "Required: the exact Unix username of the trusted caller (e.g., nexos-backend)")
 	flag.Parse()
 
 	if err := validateSocketPath(*socketPath); err != nil {
 		log.Fatalf("invalid socket path: %v", err)
+	}
+	if err := validateSocketPath(*terminalPath); err != nil {
+		log.Fatalf("invalid terminal socket path: %v", err)
 	}
 	groupID, err := lookupGroupID(*socketGroup)
 	if err != nil {
@@ -79,6 +84,18 @@ func main() {
 		log.Fatalf("listen on unix socket: %v", err)
 	}
 	defer listener.Close()
+	_ = os.Remove(*terminalPath)
+	terminalListener, err := net.Listen("unix", *terminalPath)
+	if err != nil {
+		log.Fatalf("listen on terminal socket: %v", err)
+	}
+	defer terminalListener.Close()
+	if err := os.Chmod(*terminalPath, 0660); err != nil {
+		log.Fatalf("set terminal socket permissions: %v", err)
+	}
+	if err := os.Chown(*terminalPath, 0, groupID); err != nil {
+		log.Fatalf("set terminal socket ownership: %v", err)
+	}
 
 	if err := os.Chmod(*socketPath, 0660); err != nil {
 		log.Fatalf("set socket permissions: %v", err)
@@ -97,11 +114,31 @@ func main() {
 	var wg sync.WaitGroup
 	registry := NewActionRegistry()
 	audit := NewAuditLogger(configuredAuditPath())
+	termManager := newTerminalManager(*terminalUser)
+	go func() {
+		for {
+			c, e := terminalListener.Accept()
+			if e != nil {
+				select {
+				case <-shutdown:
+					return
+				default:
+					continue
+				}
+			}
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				handleTerminalConnection(c, termManager, audit, allowedPeerUID)
+			}()
+		}
+	}()
 
 	go func() {
 		<-stop
 		close(shutdown)
 		_ = listener.Close()
+		_ = terminalListener.Close()
 	}()
 
 	for {
@@ -109,8 +146,10 @@ func main() {
 		if err != nil {
 			select {
 			case <-shutdown:
+				termManager.closeAll()
 				wg.Wait()
 				_ = os.Remove(*socketPath)
+				_ = os.Remove(*terminalPath)
 				log.Printf("nexos-agent stopped")
 				return
 			default:
@@ -252,7 +291,6 @@ func contextForAction(action string) (context.Context, context.CancelFunc) {
 	return context.WithCancel(context.Background())
 }
 
-
 func validateRequest(request Request) error {
 	if request.Version != protocolVersion {
 		return fmt.Errorf("unsupported protocol version")
@@ -296,10 +334,16 @@ func writeResponse(conn net.Conn, response Response) {
 }
 
 func auditTarget(request Request) string {
-	if request.Action == actionSystemReboot { return "reboot" }
-	if request.Action == actionSystemShutdown { return "poweroff" }
+	if request.Action == actionSystemReboot {
+		return "reboot"
+	}
+	if request.Action == actionSystemShutdown {
+		return "poweroff"
+	}
 	if request.Action == actionServiceRestart {
-		var payload struct{ Service string `json:"service"` }
+		var payload struct {
+			Service string `json:"service"`
+		}
 		_ = json.Unmarshal(request.Payload, &payload)
 		return payload.Service
 	}
@@ -312,7 +356,9 @@ func auditTarget(request Request) string {
 	}
 	if request.Action == actionNetworkConfigure {
 		var payload networkConfigurePayload
-		if err := json.Unmarshal(request.Payload, &payload); err != nil || payload.Interface == "" { return "" }
+		if err := json.Unmarshal(request.Payload, &payload); err != nil || payload.Interface == "" {
+			return ""
+		}
 		return payload.Interface
 	}
 	if request.Action == actionUnmount {

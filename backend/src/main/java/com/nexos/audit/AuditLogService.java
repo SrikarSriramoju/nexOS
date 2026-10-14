@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -40,11 +41,17 @@ public class AuditLogService {
     private final Path auditFile;
     private final ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
 
+    public AuditLogService(String filesystemRoot) {
+        this(filesystemRoot, "");
+    }
+
+    @Autowired
     public AuditLogService(
-            @Value("${nexos.filesystem.root:/DATA}") String filesystemRoot) {
-        this.auditFile = Path.of(filesystemRoot).toAbsolutePath().normalize()
-                .resolve(".nexos-audit")
-                .resolve("audit.log");
+            @Value("${nexos.filesystem.root:/DATA}") String filesystemRoot,
+            @Value("${nexos.audit.file:}") String configuredAuditFile) {
+        this.auditFile = configuredAuditFile == null || configuredAuditFile.isBlank()
+                ? Path.of(filesystemRoot).toAbsolutePath().normalize().resolve(".nexos-audit").resolve("audit.log")
+                : Path.of(configuredAuditFile).toAbsolutePath().normalize();
     }
 
     /**

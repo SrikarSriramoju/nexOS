@@ -5,6 +5,14 @@ nexos:
     # Empty = block known executable extensions. Comma-separated values enable
     # strict allow-list mode, e.g. "pdf,txt,jpg,png,zip".
     allowed-extensions: ${NEXOS_ALLOWED_EXTENSIONS:}
+  audit:
+    file: ${NEXOS_AUDIT_FILE:}
+  web:
+    # Keep WebSocket/CORS origins explicit. Add the deployed HTTPS origin via
+    # NEXOS_ALLOWED_ORIGINS rather than widening this to a wildcard.
+    allowed-origins: ${NEXOS_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:3000,http://localhost:8080}
+  terminal:
+    socket: ${NEXOS_TERMINAL_SOCKET:/run/nexos-terminal.sock}
   metrics:
     interval-ms: 1000
   registry:

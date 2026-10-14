@@ -5,7 +5,7 @@ After=local-fs.target
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/nexos-agent --socket /run/nexos-agent.sock --socket-group nexos-agent-clients --allowed-peer-user nexos-backend
+ExecStart=/usr/local/bin/nexos-agent --socket /run/nexos-agent.sock --terminal-socket /run/nexos-terminal.sock --terminal-user nexos-shell --socket-group nexos-agent-clients --allowed-peer-user nexos-backend
 Restart=on-failure
 RestartSec=2s
 
@@ -18,6 +18,8 @@ StateDirectory=nexos-agent
 # Reduce unrelated kernel/filesystem exposure while retaining the access
 # needed by the current service.restart implementation.
 NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_CHOWN CAP_KILL CAP_SETUID CAP_SETGID
+AmbientCapabilities=CAP_CHOWN CAP_KILL CAP_SETUID CAP_SETGID
 PrivateTmp=yes
 ProtectSystem=strict
 ReadWritePaths=/DATA/nexos-mounts
@@ -29,6 +31,7 @@ LockPersonality=yes
 RestrictRealtime=yes
 RestrictSUIDSGID=yes
 RestrictNamespaces=yes
+TimeoutStopSec=15s
 
 # The current agent requires only a local Unix socket.
 PrivateNetwork=yes

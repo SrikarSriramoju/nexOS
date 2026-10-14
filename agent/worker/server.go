@@ -50,18 +50,34 @@ func handleConnection(conn net.Conn, allowedUser string) {
 	switch envelope.Action {
 	case ActionMount:
 		req := MountRequest{Version: envelope.Version, RequestID: envelope.RequestID, Action: envelope.Action, Device: envelope.Device, MountName: envelope.MountName, FileSystem: envelope.FileSystem}
-		if errCode := ValidateRequest(&req); errCode != nil { sendError(conn, req.RequestID, errCode.Code); return }
+		if errCode := ValidateRequest(&req); errCode != nil {
+			sendError(conn, req.RequestID, errCode.Code)
+			return
+		}
 		result, errCode := PerformMount(req)
-		if errCode != nil { sendError(conn, req.RequestID, errCode.Code); return }
+		if errCode != nil {
+			sendError(conn, req.RequestID, errCode.Code)
+			return
+		}
 		resp := MountResponse{Version: ProtocolVersion, RequestID: req.RequestID, Status: StatusSuccess, Data: &MountData{Device: result.Device, ResolvedDevice: result.ResolvedDevice, FileSystem: result.Filesystem, MountPoint: result.MountPoint, Mounted: result.Mounted, ReadOnly: result.ReadOnly}}
-		if err := json.NewEncoder(conn).Encode(resp); err != nil { log.Printf("worker response write error request=%s: %v", req.RequestID, err) }
+		if err := json.NewEncoder(conn).Encode(resp); err != nil {
+			log.Printf("worker response write error request=%s: %v", req.RequestID, err)
+		}
 	case ActionUnmount:
 		req := UnmountRequest{Version: envelope.Version, RequestID: envelope.RequestID, Action: envelope.Action, Device: envelope.Device, MountName: envelope.MountName, FileSystem: envelope.FileSystem}
-		if errCode := ValidateUnmountRequest(&req); errCode != nil { sendError(conn, req.RequestID, errCode.Code); return }
+		if errCode := ValidateUnmountRequest(&req); errCode != nil {
+			sendError(conn, req.RequestID, errCode.Code)
+			return
+		}
 		result, errCode := PerformUnmount(req)
-		if errCode != nil { sendError(conn, req.RequestID, errCode.Code); return }
+		if errCode != nil {
+			sendError(conn, req.RequestID, errCode.Code)
+			return
+		}
 		resp := UnmountResponse{Version: ProtocolVersion, RequestID: req.RequestID, Status: StatusSuccess, Data: &UnmountData{Device: result.Device, ResolvedDevice: result.ResolvedDevice, FileSystem: result.Filesystem, MountPoint: result.MountPoint, Mounted: result.Mounted}}
-		if err := json.NewEncoder(conn).Encode(resp); err != nil { log.Printf("worker response write error request=%s: %v", req.RequestID, err) }
+		if err := json.NewEncoder(conn).Encode(resp); err != nil {
+			log.Printf("worker response write error request=%s: %v", req.RequestID, err)
+		}
 	default:
 		sendError(conn, envelope.RequestID, ErrInvalidRequest)
 	}

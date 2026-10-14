@@ -153,4 +153,3 @@ func readSingleJSON(reader io.Reader) ([]byte, error) {
 	}
 	return data, nil
 }
-

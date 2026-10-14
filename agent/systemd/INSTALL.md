@@ -52,6 +52,16 @@ sudo useradd --system --no-create-home --shell /usr/sbin/nologin nexos-agent
 These commands are idempotent in intent: skip them when the account/group
 already exists.
 
+Create the restricted shell identity used by terminal PTYs. It must not be
+added to `nexos-agent-clients`, must not have a password, and must not have
+sudo access:
+
+```bash
+sudo useradd --system --create-home --home-dir /var/lib/nexos-shell \
+  --shell /bin/bash --comment 'NexOS restricted terminal' nexos-shell
+sudo passwd --lock nexos-shell
+```
+
 The Spring Boot service account must be a separate identity, such as
 `nexos-backend`, and must be the only application identity granted access to
 the agent socket:
@@ -124,6 +134,16 @@ sudo systemd-analyze verify /etc/systemd/system/nexos-network-worker.socket
 The agent service is root because it owns the privileged boundary and validates
 the calling `nexos-backend` OS identity with `SO_PEERCRED`:
 
+The agent itself does not perform mount or network syscalls. Its capability
+bounding set is limited to `CAP_CHOWN`, `CAP_KILL`, `CAP_SETUID`, and
+`CAP_SETGID`:
+`CAP_CHOWN` assigns socket ownership and the setuid/setgid pair is needed to
+spawn the PTY shell as `nexos-shell`. These three capabilities are explicitly
+ambient so the root agent can perform the controlled credential drop for the
+PTY child. `CAP_KILL` is required to terminate that non-root child during
+client disconnect, idle timeout, or agent shutdown; no other capability is
+ambient or bounded.
+
 ```bash
 sudo systemctl enable --now nexos-agent.service
 sudo systemctl status nexos-agent.service --no-pager
@@ -141,6 +161,29 @@ Expected:
 root:nexos-agent-clients
 0660
 ```
+
+Verify the capability boundary:
+
+```bash
+sudo systemctl show nexos-agent.service \
+  -p CapabilityBoundingSet -p AmbientCapabilities -p NoNewPrivileges
+pid=$(sudo systemctl show -p MainPID --value nexos-agent.service)
+sudo grep '^Cap' /proc/"$pid"/status
+```
+
+Expected effective, permitted, and bounding capability sets contain only
+`CAP_CHOWN`, `CAP_KILL`, `CAP_SETUID`, and `CAP_SETGID`; `CapAmb` must contain
+only those four capabilities.
+`CAP_SYS_ADMIN` and `CAP_NET_ADMIN` belong only to their respective workers.
+
+The agent also creates this local-only terminal socket:
+
+```text
+srw-rw---- root:nexos-agent-clients /run/nexos-terminal.sock
+```
+
+It carries the same trusted `nexos-backend` peer boundary as the main agent
+socket. It is a framed PTY stream, not a TCP listener.
 
 ## Mount-worker runtime
 

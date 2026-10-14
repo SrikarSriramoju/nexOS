@@ -6,6 +6,10 @@
 **Dependencies:** Task 04 (nexos-agent) must be completed first — the terminal relies on the agent for PTY allocation.  
 **Blocked on:** None besides the agent.
 
+**Implementation status:** VERIFIED for the v1 scope. See
+[`task-03-web-terminal-verification.md`](./task-03-web-terminal-verification.md)
+for the automated, isolated-VM, and security evidence.
+
 ---
 
 ## 🎯 Goal
@@ -119,11 +123,11 @@ We’ll note where agent calls go.
 
 ## ✅ Checklist
 
-- [ ] `TerminalController.java` exists with `/api/terminal/ticket` POST.
-- [ ] `TerminalWebSocketHandler.java` exists and is registered for `/ws/terminal`.
-- [ ] `TerminalService.java` wraps agent calls.
-- [ ] Agent binary (from Task 04) responds to `/v1/terminal/open`.
-- [ ] Frontend TerminalPage.tsx:
+- [x] `TerminalController.java` exists with `/api/terminal/ticket` POST.
+- [x] `TerminalWebSocketHandler.java` exists and is registered for `/ws/terminal`.
+- [x] A dedicated AF_UNIX terminal bridge replaces a generic shell service.
+- [x] Agent terminal stream allocates a real PTY and responds to `terminal.open`.
+- [x] Frontend TerminalPage.tsx:
     - Creates xterm.js instance.
     - Gets ticket via POST `/api/terminal/ticket`.
     - Opens WS to `/ws/terminal?ticket=<ticket>`.
@@ -131,13 +135,13 @@ We’ll note where agent calls go.
     - Sends keystrokes via WS.
     - Handles resize via WS JSON message.
     - Shows connection/status UI.
-- [ ] Role check: only Admin can open WS (non-Admins get 403).
-- [ ] Ticket is single-use and short-lived (10s).
-- [ ] Concurrent session limit per user (e.g., 4).
-- [ ] Idle timeout (e.g., 15m) enforced server-side.
-- [ ] Audit log contains terminal session open/close events.
-- [ ] No raw PTY allocation in Java — all via agent.
-- [ ] Shell runs as non-root user (verified via `whoami` inside terminal).
+- [x] Role check: only Admin can open WS (non-Admins get 403).
+- [x] Ticket is single-use and short-lived (10s).
+- [x] Concurrent session limit per user (4).
+- [x] Idle timeout (15m) enforced server-side.
+- [x] Audit log contains terminal session open/close events.
+- [x] No raw PTY allocation in Java — all via agent.
+- [x] Shell runs as non-root user (verified via `whoami` inside terminal).
 
 ---
 
