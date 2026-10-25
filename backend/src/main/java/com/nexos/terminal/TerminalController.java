@@ -31,11 +31,14 @@ public class TerminalController {
             return ResponseEntity.badRequest().body(Map.of("error", "Invalid terminal session"));
         }
         try {
+            if (!(authentication.getPrincipal() instanceof User user)) {
+                return ResponseEntity.status(401).body(Map.of("error", "Not authenticated"));
+            }
             String sourceIp = httpRequest == null ? null : httpRequest.getRemoteAddr();
             if (sourceIp == null || sourceIp.isBlank()) {
                 return ResponseEntity.badRequest().body(Map.of("error", "Terminal source is unavailable"));
             }
-            return ResponseEntity.ok(Map.of("ticket", tickets.issue((User) authentication.getPrincipal(), resumeSessionId, sourceIp), "expiresIn", 10));
+            return ResponseEntity.ok(Map.of("ticket", tickets.issue(user, resumeSessionId, sourceIp), "expiresIn", 10));
         } catch (IllegalStateException ex) {
             return ResponseEntity.status(429).body(Map.of("error", "Too many terminal tickets"));
         }

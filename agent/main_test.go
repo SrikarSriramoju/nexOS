@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"net"
@@ -12,6 +13,23 @@ import (
 	"testing"
 	"time"
 )
+
+type recordingAudit struct {
+	events []AuditEvent
+	errAt  int
+}
+
+func (a *recordingAudit) Record(event AuditEvent) error {
+	a.events = append(a.events, event)
+	if a.errAt > 0 && len(a.events) == a.errAt {
+		return errors.New("audit unavailable")
+	}
+	return nil
+}
+
+type immediateCommandRunner struct{}
+
+func (immediateCommandRunner) Run(context.Context, string, ...string) error { return nil }
 
 func TestValidateRequest(t *testing.T) {
 	tests := []struct {
@@ -296,5 +314,101 @@ func TestSystemPowerUsesBoundedContext(t *testing.T) {
 	defer cancel()
 	if _, ok := ctx.Deadline(); !ok {
 		t.Fatal("expected bounded deadline for system.shutdown")
+	}
+}
+
+func TestRejectedTrustedPrivilegedRequestIsAuditedWithoutExecuting(t *testing.T) {
+	socketPath := filepath.Join(t.TempDir(), "nexos-agent.sock")
+	listener, err := net.Listen("unix", socketPath)
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer listener.Close()
+
+	audit := &recordingAudit{}
+	serverDone := make(chan struct{})
+	go func() {
+		defer close(serverDone)
+		conn, acceptErr := listener.Accept()
+		if acceptErr != nil {
+			return
+		}
+		handleConnection(conn, NewActionRegistryWithRunner(immediateCommandRunner{}), audit, uint32(os.Getuid()))
+	}()
+
+	conn, err := net.Dial("unix", socketPath)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+	request := Request{
+		Version: protocolVersion, RequestID: "rejected-1", UserID: "viewer",
+		Role: string(RoleViewer), Action: actionServiceRestart,
+		Payload: json.RawMessage(`{"service":"nexos-agent-test.service"}`),
+	}
+	if err := json.NewEncoder(conn).Encode(request); err != nil {
+		t.Fatalf("encode request: %v", err)
+	}
+	if err := conn.(*net.UnixConn).CloseWrite(); err != nil {
+		t.Fatalf("close request side: %v", err)
+	}
+	var response Response
+	if err := json.NewDecoder(bufio.NewReader(conn)).Decode(&response); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	<-serverDone
+	if response.OK || response.Error == nil || response.Error.Code != errForbidden {
+		t.Fatalf("unexpected response: %+v", response)
+	}
+	if len(audit.events) != 1 || audit.events[0].Phase != "rejected" || audit.events[0].Outcome != "denied" {
+		t.Fatalf("audit events = %+v, want one rejected/denied event", audit.events)
+	}
+}
+
+func TestSuccessfulPrivilegedActionWithCompletionAuditFailureIsNotReportedAsSuccess(t *testing.T) {
+	socketPath := filepath.Join(t.TempDir(), "nexos-agent.sock")
+	listener, err := net.Listen("unix", socketPath)
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer listener.Close()
+
+	audit := &recordingAudit{errAt: 2}
+	serverDone := make(chan struct{})
+	go func() {
+		defer close(serverDone)
+		conn, acceptErr := listener.Accept()
+		if acceptErr != nil {
+			return
+		}
+		handleConnection(conn, NewActionRegistryWithRunner(immediateCommandRunner{}), audit, uint32(os.Getuid()))
+	}()
+
+	conn, err := net.Dial("unix", socketPath)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+	request := Request{
+		Version: protocolVersion, RequestID: "audit-failure-1", UserID: "admin",
+		Role: string(RoleAdmin), Action: actionServiceRestart,
+		Payload: json.RawMessage(`{"service":"nexos-agent-test.service"}`),
+	}
+	if err := json.NewEncoder(conn).Encode(request); err != nil {
+		t.Fatalf("encode request: %v", err)
+	}
+	if err := conn.(*net.UnixConn).CloseWrite(); err != nil {
+		t.Fatalf("close request side: %v", err)
+	}
+	var response Response
+	if err := json.NewDecoder(bufio.NewReader(conn)).Decode(&response); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	<-serverDone
+	if response.OK || response.Error == nil || response.Error.Code != errAuditFailure {
+		t.Fatalf("unexpected response: %+v", response)
+	}
+	if len(audit.events) != 2 || audit.events[0].Phase != "before" || audit.events[1].Phase != "after" {
+		t.Fatalf("audit events = %+v, want before and after attempts", audit.events)
 	}
 }

@@ -49,6 +49,10 @@ type ErrorResponse struct {
 	Message string `json:"message"`
 }
 
+type auditRecorder interface {
+	Record(AuditEvent) error
+}
+
 func main() {
 	socketPath := flag.String("socket", "/run/nexos-agent.sock", "Unix domain socket path")
 	terminalPath := flag.String("terminal-socket", terminalSocketPath, "Unix terminal stream socket path")
@@ -208,7 +212,7 @@ func lookupUserUID(userName string) (uint32, error) {
 	return uint32(uid), nil
 }
 
-func handleConnection(conn net.Conn, registry *ActionRegistry, audit *AuditLogger, allowedPeerUID uint32) {
+func handleConnection(conn net.Conn, registry *ActionRegistry, audit auditRecorder, allowedPeerUID uint32) {
 	defer conn.Close()
 	_ = conn.SetReadDeadline(time.Now().Add(readTimeout))
 
@@ -247,6 +251,23 @@ func handleConnection(conn net.Conn, registry *ActionRegistry, audit *AuditLogge
 		var authErr *authorizationError
 		if errors.As(err, &authErr) {
 			code = authErr.Code()
+		}
+		if isPrivilegedAction(request.Action) && peer.UID == allowedPeerUID {
+			if auditErr := audit.Record(AuditEvent{
+				RequestID: request.RequestID,
+				Action:    request.Action,
+				Target:    auditTarget(request),
+				UserID:    request.UserID,
+				Role:      request.Role,
+				PeerPID:   peer.PID,
+				PeerUID:   peer.UID,
+				PeerGID:   peer.GID,
+				Phase:     "rejected",
+				Outcome:   "denied",
+				ErrorCode: code,
+			}); auditErr != nil {
+				log.Printf("audit write failed for rejected request=%s action=%s: %v", request.RequestID, request.Action, auditErr)
+			}
 		}
 		writeResponse(conn, Response{Version: protocolVersion, RequestID: request.RequestID, OK: false, Error: &ErrorResponse{Code: code, Message: err.Error()}})
 		return
@@ -287,7 +308,9 @@ func handleConnection(conn net.Conn, registry *ActionRegistry, audit *AuditLogge
 
 	if privileged {
 		if auditErr := audit.Record(AuditEvent{RequestID: request.RequestID, Action: request.Action, UserID: request.UserID, Role: request.Role, PeerPID: peer.PID, PeerUID: peer.UID, PeerGID: peer.GID, Phase: "after", Outcome: "success", Target: auditTarget(request)}); auditErr != nil {
-			log.Printf("audit write failed request=%s action=%s: %v", request.RequestID, request.Action, auditErr)
+			log.Printf("audit completion unavailable request=%s action=%s: %v", request.RequestID, request.Action, auditErr)
+			writeResponse(conn, Response{Version: protocolVersion, RequestID: request.RequestID, OK: false, Error: &ErrorResponse{Code: errAuditFailure, Message: "privileged action completed but completion audit could not be persisted"}})
+			return
 		}
 	}
 

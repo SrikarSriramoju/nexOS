@@ -7,6 +7,14 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 class TerminalTicketServiceTest {
@@ -61,4 +69,57 @@ class TerminalTicketServiceTest {
         @Override
         public Instant instant() { return current; }
     }
+
+
+    @Test
+    void concurrentIssuanceNeverExceedsTicketCapacity() throws Exception {
+        TerminalTicketService service =
+                new TerminalTicketService(Clock.fixed(NOW, ZoneOffset.UTC));
+        User user = User.builder()
+                .id(7L)
+                .username("admin")
+                .role("ADMIN")
+                .build();
+
+        int attempts = 300;
+        int workers = 32;
+        ExecutorService executor = Executors.newFixedThreadPool(workers);
+        CountDownLatch ready = new CountDownLatch(workers);
+        CountDownLatch start = new CountDownLatch(1);
+        AtomicInteger successful = new AtomicInteger();
+        AtomicInteger rejected = new AtomicInteger();
+        List<Future<?>> futures = new ArrayList<>();
+
+        try {
+            for (int i = 0; i < attempts; i++) {
+                futures.add(executor.submit(() -> {
+                    ready.countDown();
+                    start.await();
+
+                    try {
+                        service.issue(user, null, "127.0.0.1");
+                        successful.incrementAndGet();
+                    } catch (IllegalStateException expected) {
+                        rejected.incrementAndGet();
+                    }
+                    return null;
+                }));
+            }
+
+            ready.await();
+            start.countDown();
+
+            for (Future<?> future : futures) {
+                future.get();
+            }
+        } finally {
+            executor.shutdownNow();
+        }
+
+        assertEquals(256, successful.get(),
+                "ticket issuance must stop at the configured capacity");
+        assertEquals(attempts - 256, rejected.get(),
+                "all excess ticket requests must be rejected");
+    }
+
 }

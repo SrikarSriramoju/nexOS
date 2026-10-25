@@ -125,6 +125,7 @@ Rules:
 | `OPERATION_FAILED` | A validated operation could not be completed. Reserved for privileged handlers. |
 | `TIMEOUT` | An operation exceeded its defined execution deadline. Reserved for privileged handlers. |
 | `INTERNAL_ERROR` | Unexpected agent-side failure. Internal details must not be exposed to the caller. |
+| `AUDIT_FAILURE` | The privileged operation completed, but its completion audit event could not be durably persisted. The caller must not retry blindly because the operation may already have taken effect. |
 
 ## v1 action registry
 
@@ -177,7 +178,7 @@ The external architecture maps these operations to versioned routes such as `/v1
 7. Caller identity is validated before an action handler can execute.
 8. Privileged operations require an explicit authorization policy.
 9. Privileged operations must use direct syscalls/libraries where practical; unavoidable subprocesses must use fixed executable paths and argument arrays, never `sh -c`.
-10. Every privileged action must produce an audit event.
+10. Every privileged action must produce a durable before/after audit event when the audit store is available; pre-operation audit failure prevents execution, while completion-audit failure returns `AUDIT_FAILURE` without retrying or claiming rollback.
 11. The agent is reachable only through the local Unix socket.
 12. Protocol and authorization failures are fail-closed: invalid input never falls through to a privileged handler.
 

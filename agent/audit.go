@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -29,6 +30,17 @@ type AuditEvent struct {
 type AuditLogger struct {
 	path string
 	mu   sync.Mutex
+}
+
+type auditFile interface {
+	Chmod(os.FileMode) error
+	Write([]byte) (int, error)
+	Sync() error
+	Close() error
+}
+
+var openAuditFile = func(path string, flag int, perm os.FileMode) (auditFile, error) {
+	return os.OpenFile(path, flag, perm)
 }
 
 func NewAuditLogger(path string) *AuditLogger {
@@ -60,13 +72,13 @@ func (a *AuditLogger) Record(event AuditEvent) error {
 		return fmt.Errorf("create audit directory: %w", err)
 	}
 
-	file, err := os.OpenFile(a.path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600)
+	file, err := openAuditFile(a.path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600)
 	if err != nil {
 		return fmt.Errorf("open audit log: %w", err)
 	}
-	defer file.Close()
 
 	if err := file.Chmod(0600); err != nil {
+		_ = file.Close()
 		return fmt.Errorf("set audit log permissions: %w", err)
 	}
 
@@ -75,8 +87,21 @@ func (a *AuditLogger) Record(event AuditEvent) error {
 		return fmt.Errorf("encode audit event: %w", err)
 	}
 	encoded = append(encoded, '\n')
-	if _, err := file.Write(encoded); err != nil {
+	written, err := file.Write(encoded)
+	if err != nil {
+		_ = file.Close()
 		return fmt.Errorf("write audit event: %w", err)
+	}
+	if written != len(encoded) {
+		_ = file.Close()
+		return fmt.Errorf("write audit event: %w", io.ErrShortWrite)
+	}
+	if err := file.Sync(); err != nil {
+		_ = file.Close()
+		return fmt.Errorf("sync audit log: %w", err)
+	}
+	if err := file.Close(); err != nil {
+		return fmt.Errorf("close audit log: %w", err)
 	}
 	return nil
 }

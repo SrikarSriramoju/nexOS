@@ -61,6 +61,55 @@ func newTerminalManager(shell string) *terminalManager {
 
 const terminalGlobalLimit = 32
 
+type terminalReadResult struct {
+	typ     byte
+	payload []byte
+	err     error
+}
+
+type terminalEventKind byte
+
+const (
+	terminalEventFrame terminalEventKind = iota + 1
+	terminalEventProcessExit
+	terminalEventOutputDone
+	terminalEventIdle
+)
+
+type terminalEvent struct {
+	kind      terminalEventKind
+	frame     terminalReadResult
+	code      int
+	outputErr error
+}
+
+// Keep process exit independent from client reads. A shell can exit while the
+// browser sends no more input; the old loop waited inside readTerminalFrame
+// until the 15-minute idle deadline and left the stream apparently wedged.
+func nextTerminalEvent(
+	frames <-chan terminalReadResult,
+	processDone <-chan int,
+	outputDone <-chan error,
+	idle <-chan time.Time,
+) terminalEvent {
+	select {
+	case code := <-processDone:
+		return terminalEvent{kind: terminalEventProcessExit, code: code}
+	default:
+	}
+
+	select {
+	case code := <-processDone:
+		return terminalEvent{kind: terminalEventProcessExit, code: code}
+	case frame := <-frames:
+		return terminalEvent{kind: terminalEventFrame, frame: frame}
+	case err := <-outputDone:
+		return terminalEvent{kind: terminalEventOutputDone, outputErr: err}
+	case <-idle:
+		return terminalEvent{kind: terminalEventIdle}
+	}
+}
+
 func (m *terminalManager) acquire(user string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -204,6 +253,12 @@ func readTerminalOpen(r io.Reader) (terminalOpen, error) {
 	return request, nil
 }
 
+func recordTerminalCompletionAudit(audit *AuditLogger, event AuditEvent) {
+	if err := audit.Record(event); err != nil {
+		log.Printf("terminal completion audit unavailable request=%s action=%s target=%s: %v", event.RequestID, event.Action, event.Target, err)
+	}
+}
+
 func handleTerminalConnection(conn net.Conn, manager *terminalManager, audit *AuditLogger, allowedUID uint32) {
 	defer conn.Close()
 	_ = conn.SetReadDeadline(time.Now().Add(readTimeout))
@@ -234,7 +289,18 @@ func handleTerminalConnection(conn net.Conn, manager *terminalManager, audit *Au
 		return
 	}
 	manager.registerConnection(id, conn)
-	defer manager.release(req.UserID, id)
+	var releaseOnce sync.Once
+	releaseSession := true
+	doRelease := func() {
+		releaseOnce.Do(func() {
+			manager.release(req.UserID, id)
+		})
+	}
+	defer func() {
+		if releaseSession {
+			doRelease()
+		}
+	}()
 	if err := audit.Record(AuditEvent{RequestID: req.RequestID, Action: req.Action, UserID: req.UserID, Role: req.Role, PeerPID: peer.PID, PeerUID: peer.UID, PeerGID: peer.GID, Phase: "before", Outcome: "accepted", Target: id}); err != nil {
 		return
 	}
@@ -270,24 +336,83 @@ func handleTerminalConnection(conn net.Conn, manager *terminalManager, audit *Au
 	if err != nil {
 		log.Printf("terminal PTY start failed request=%s: %v", req.RequestID, err)
 		_ = writeTerminalResponse(conn, req.RequestID, "terminal start failed", false)
-		_ = audit.Record(AuditEvent{RequestID: req.RequestID, Action: req.Action, UserID: req.UserID, Role: req.Role, PeerPID: peer.PID, PeerUID: peer.UID, PeerGID: peer.GID, Phase: "after", Outcome: "failed", ErrorCode: errOperationFailed, Target: id})
+		recordTerminalCompletionAudit(audit, AuditEvent{RequestID: req.RequestID, Action: req.Action, UserID: req.UserID, Role: req.Role, PeerPID: peer.PID, PeerUID: peer.UID, PeerGID: peer.GID, Phase: "after", Outcome: "failed", ErrorCode: errOperationFailed, Target: id})
 		return
 	}
 	defer pt.Close()
-	if err := writeTerminalResponse(conn, req.RequestID, "", true, id); err != nil {
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		_ = cmd.Process.Kill()
-		return
+	waitDone := make(chan int, 1)
+
+	go func() {
+		_ = cmd.Wait()
+		waitDone <- cmd.ProcessState.ExitCode()
+	}()
+
+	waitForProcess := func() (int, bool) {
+		code, ok := waitForProcessExit(waitDone, readTimeout)
+		if !ok {
+			log.Printf("terminal process cleanup unconfirmed request=%s", req.RequestID)
+		}
+		return code, ok
 	}
-	_ = conn.SetReadDeadline(time.Time{})
+
+	holdReservationUntilReaped := func() {
+		releaseSession = false
+		retainReservationUntilReaped(waitDone, doRelease)
+	}
+
 	terminate := func() {
 		if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil {
-			_ = cmd.Process.Kill()
-			log.Printf("terminal process termination failed request=%s: %v", req.RequestID, err)
+			if killErr := cmd.Process.Kill(); killErr != nil {
+				log.Printf(
+					"terminal process termination failed request=%s group_error=%v process_error=%v",
+					req.RequestID, err, killErr,
+				)
+			}
 		}
 		_ = pt.Close()
 	}
-	lastInput := time.Now()
+
+	if err := writeTerminalResponse(conn, req.RequestID, "", true, id); err != nil {
+		handleTermination(
+			terminate,
+			waitForProcess,
+			func(code int, out string) {
+				recordTerminalCompletionAudit(audit, AuditEvent{
+					RequestID: req.RequestID,
+					Action:    req.Action,
+					UserID:    req.UserID,
+					Role:      req.Role,
+					PeerPID:   peer.PID,
+					PeerUID:   peer.UID,
+					PeerGID:   peer.GID,
+					Phase:     "after",
+					Outcome:   "failed",
+					ErrorCode: errOperationFailed,
+					Target:    id,
+				})
+			},
+			func(out string, errCode string) {
+				recordTerminalCompletionAudit(audit, AuditEvent{
+					RequestID: req.RequestID,
+					Action:    req.Action,
+					UserID:    req.UserID,
+					Role:      req.Role,
+					PeerPID:   peer.PID,
+					PeerUID:   peer.UID,
+					PeerGID:   peer.GID,
+					Phase:     "after",
+					Outcome:   out,
+					ErrorCode: errCode,
+					Target:    id,
+				})
+			},
+			holdReservationUntilReaped,
+			"failed",
+		)
+		return
+	}
+	_ = conn.SetReadDeadline(time.Time{})
+
 	var writeMu sync.Mutex
 	writeFrame := func(typ byte, payload []byte) error {
 		writeMu.Lock()
@@ -297,74 +422,160 @@ func handleTerminalConnection(conn net.Conn, manager *terminalManager, audit *Au
 		_ = conn.SetWriteDeadline(time.Time{})
 		return err
 	}
-	waitDone := make(chan int, 1)
-	go func() { _ = cmd.Wait(); waitDone <- cmd.ProcessState.ExitCode() }()
-	done := make(chan struct{})
+
+	frames := make(chan terminalReadResult, 1)
+	streamDone := make(chan struct{})
+	defer close(streamDone)
 	go func() {
-		buf := make([]byte, terminalMaxFrame)
 		for {
-			n, e := pt.Read(buf)
-			if n > 0 {
-				_ = writeFrame(1, buf[:n])
-			}
-			if e != nil {
-				close(done)
+			typ, payload, readErr := readTerminalFrame(conn)
+			select {
+			case frames <- terminalReadResult{typ: typ, payload: payload, err: readErr}:
+				if readErr != nil {
+					return
+				}
+			case <-streamDone:
 				return
 			}
 		}
 	}()
-	for {
-		_ = conn.SetReadDeadline(time.Now().Add(terminalIdle))
-		typ, p, e := readTerminalFrame(conn)
-		if e != nil {
-			if netErr, ok := e.(net.Error); ok && netErr.Timeout() {
-				select {
-				case code := <-waitDone:
-					exitPayload, _ := json.Marshal(map[string]int{"code": code})
-					_ = writeFrame(4, exitPayload)
-					_ = audit.Record(AuditEvent{RequestID: req.RequestID, Action: req.Action, UserID: req.UserID, Role: req.Role, PeerPID: peer.PID, PeerUID: peer.UID, PeerGID: peer.GID, Phase: "after", Outcome: "success", Target: id})
+	outputDone := make(chan error, 1)
+	go func() {
+		buf := make([]byte, terminalMaxFrame)
+		for {
+			n, readErr := pt.Read(buf)
+			if n > 0 {
+				if writeErr := writeFrame(1, buf[:n]); writeErr != nil {
+					outputDone <- writeErr
 					return
-				default:
-					if time.Since(lastInput) < terminalIdle {
-						continue
-					}
 				}
 			}
-			log.Printf("terminal stream ended request=%s: %v", req.RequestID, e)
-			terminate()
-			break
-		}
-		lastInput = time.Now()
-		switch typ {
-		case 1:
-			if _, writeErr := pt.Write(p); writeErr != nil {
-				log.Printf("terminal PTY input failed request=%s: %v", req.RequestID, writeErr)
+			if readErr != nil {
+				outputDone <- nil
+				return
 			}
-		case 2:
-			var s terminalPayload
-			decoder := json.NewDecoder(bytes.NewReader(p))
-			decoder.DisallowUnknownFields()
-			var extra any
-			if decoder.Decode(&s) != nil || decoder.Decode(&extra) != io.EOF || s.Cols < 1 || s.Cols > 200 || s.Rows < 1 || s.Rows > 100 {
-				terminate()
-				typ = 3
-				break
-			}
-			_ = pty.Setsize(pt, &pty.Winsize{Cols: s.Cols, Rows: s.Rows})
-		case 3:
-			terminate()
-		default:
-			terminate()
-			typ = 3
 		}
-		if typ == 3 {
-			break
+	}()
+	idleTimer := time.NewTimer(terminalIdle)
+	defer idleTimer.Stop()
+	finish := func(code int, sendExit bool, outcome string) {
+		if sendExit {
+			exitPayload, _ := json.Marshal(map[string]int{"code": code})
+			_ = writeFrame(4, exitPayload)
+		}
+		recordTerminalCompletionAudit(audit, AuditEvent{
+			RequestID: req.RequestID,
+			Action:    req.Action,
+			UserID:    req.UserID,
+			Role:      req.Role,
+			PeerPID:   peer.PID,
+			PeerUID:   peer.UID,
+			PeerGID:   peer.GID,
+			Phase:     "after",
+			Outcome:   outcome,
+			Target:    id,
+		})
+	}
+
+	terminateAndFinish := func(sendExit bool, outcome string) {
+		handleTermination(
+			terminate,
+			waitForProcess,
+			func(code int, out string) {
+				finish(code, sendExit, out)
+			},
+			func(out string, errCode string) {
+				recordTerminalCompletionAudit(audit, AuditEvent{
+					RequestID: req.RequestID,
+					Action:    req.Action,
+					UserID:    req.UserID,
+					Role:      req.Role,
+					PeerPID:   peer.PID,
+					PeerUID:   peer.UID,
+					PeerGID:   peer.GID,
+					Phase:     "after",
+					Outcome:   out,
+					ErrorCode: errCode,
+					Target:    id,
+				})
+			},
+			holdReservationUntilReaped,
+			outcome,
+		)
+	}
+
+	drainOutput := func() {
+		if outputDone == nil {
+			return
+		}
+		select {
+		case <-outputDone:
+		case <-time.After(readTimeout):
+			log.Printf("terminal output drain timed out request=%s", req.RequestID)
 		}
 	}
-	code := <-waitDone
-	exitPayload, _ := json.Marshal(map[string]int{"code": code})
-	_ = writeFrame(4, exitPayload)
-	_ = audit.Record(AuditEvent{RequestID: req.RequestID, Action: req.Action, UserID: req.UserID, Role: req.Role, PeerPID: peer.PID, PeerUID: peer.UID, PeerGID: peer.GID, Phase: "after", Outcome: "success", Target: id})
+	for {
+		event := nextTerminalEvent(frames, waitDone, outputDone, idleTimer.C)
+		switch event.kind {
+		case terminalEventProcessExit:
+			drainOutput()
+			finish(event.code, true, "success")
+			return
+		case terminalEventOutputDone:
+			if event.outputErr != nil {
+				log.Printf("terminal output stream ended request=%s: %v", req.RequestID, event.outputErr)
+				terminateAndFinish(false, "failed")
+				return
+			}
+			outputDone = nil
+			continue
+		case terminalEventIdle:
+			terminateAndFinish(true, "interrupted")
+			return
+		case terminalEventFrame:
+			if event.frame.err != nil {
+				handleClientDisconnect(
+					waitDone,
+					func(code int) {
+						drainOutput()
+						finish(code, true, "success")
+					},
+					func() {
+						log.Printf("terminal stream ended request=%s: %v", req.RequestID, event.frame.err)
+						terminateAndFinish(false, "interrupted")
+					},
+				)
+				return
+			}
+			if !idleTimer.Stop() {
+				select {
+				case <-idleTimer.C:
+				default:
+				}
+			}
+			idleTimer.Reset(terminalIdle)
+			typ, p := event.frame.typ, event.frame.payload
+			switch typ {
+			case 1:
+				if _, writeErr := pt.Write(p); writeErr != nil {
+					log.Printf("terminal PTY input failed request=%s: %v", req.RequestID, writeErr)
+				}
+			case 2:
+				s, err := validateTerminalResizePayload(p)
+				if err != nil {
+					terminateAndFinish(true, "failed")
+					return
+				}
+				_ = pty.Setsize(pt, &pty.Winsize{Cols: s.Cols, Rows: s.Rows})
+			case 3:
+				terminateAndFinish(true, "interrupted")
+				return
+			default:
+				terminateAndFinish(true, "failed")
+				return
+			}
+		}
+	}
 }
 func writeTerminalResponse(w io.Writer, requestID, msg string, ok bool, sessionIDs ...string) error {
 	r := terminalResponse{Version: protocolVersion, RequestID: requestID, OK: ok}
@@ -384,4 +595,114 @@ func writeTerminalResponse(w io.Writer, requestID, msg string, ok bool, sessionI
 		return err
 	}
 	return writeTerminalAll(w, b)
+}
+
+func waitForProcessExit(waitDone <-chan int, timeout time.Duration) (int, bool) {
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+
+	select {
+	case code := <-waitDone:
+		return code, true
+	case <-timer.C:
+		return 0, false
+	}
+}
+
+func retainReservationUntilReaped(waitDone <-chan int, release func()) {
+	go func() {
+		<-waitDone
+		release()
+	}()
+}
+
+func handleClientDisconnect(
+	waitDone <-chan int,
+	onNormalExit func(code int),
+	onInterrupted func(),
+) {
+	select {
+	case code := <-waitDone:
+		onNormalExit(code)
+	default:
+		onInterrupted()
+	}
+}
+
+func terminalAuditOutcome(reasonOutcome string, cleanupConfirmed bool) string {
+	if !cleanupConfirmed {
+		return "failed"
+	}
+	return reasonOutcome
+}
+
+func handleTermination(
+	terminate func(),
+	waitForProcess func() (int, bool),
+	onSuccess func(code int, outcome string),
+	onFailure func(outcome string, errCode string),
+	holdReservation func(),
+	requestedOutcome string,
+) {
+	terminate()
+
+	if code, ok := waitForProcess(); ok {
+		onSuccess(code, terminalAuditOutcome(requestedOutcome, true))
+		return
+	}
+
+	onFailure(terminalAuditOutcome(requestedOutcome, false), errOperationFailed)
+	holdReservation()
+}
+
+func validateTerminalResizePayload(p []byte) (terminalPayload, error) {
+	var s terminalPayload
+	decoder := json.NewDecoder(bytes.NewReader(p))
+	decoder.DisallowUnknownFields()
+	var extra any
+	if err := decoder.Decode(&s); err != nil {
+		return terminalPayload{}, err
+	}
+	if err := decoder.Decode(&extra); err != io.EOF {
+		return terminalPayload{}, fmt.Errorf("extra data after resize payload")
+	}
+	if s.Cols < 1 || s.Cols > 200 || s.Rows < 1 || s.Rows > 100 {
+		return terminalPayload{}, fmt.Errorf("dimensions out of bounds: cols=%d rows=%d", s.Cols, s.Rows)
+	}
+	return s, nil
+}
+
+type terminalLifecycleDecision struct {
+	ShouldTerminate bool
+	ReasonOutcome   string
+	SendExit        bool
+}
+
+func classifyTerminalLifecycleEvent(event terminalEvent) (terminalLifecycleDecision, bool) {
+	switch event.kind {
+	case terminalEventProcessExit:
+		return terminalLifecycleDecision{ShouldTerminate: false, ReasonOutcome: "success", SendExit: true}, true
+	case terminalEventIdle:
+		return terminalLifecycleDecision{ShouldTerminate: true, ReasonOutcome: "interrupted", SendExit: true}, true
+	case terminalEventOutputDone:
+		if event.outputErr != nil {
+			return terminalLifecycleDecision{ShouldTerminate: true, ReasonOutcome: "failed", SendExit: false}, true
+		}
+		return terminalLifecycleDecision{}, false
+	case terminalEventFrame:
+		if event.frame.err != nil {
+			return terminalLifecycleDecision{ShouldTerminate: true, ReasonOutcome: "interrupted", SendExit: false}, true
+		}
+		switch event.frame.typ {
+		case 1:
+			return terminalLifecycleDecision{}, false
+		case 2:
+			return terminalLifecycleDecision{}, false
+		case 3:
+			return terminalLifecycleDecision{ShouldTerminate: true, ReasonOutcome: "interrupted", SendExit: true}, true
+		default:
+			return terminalLifecycleDecision{ShouldTerminate: true, ReasonOutcome: "failed", SendExit: true}, true
+		}
+	}
+	return terminalLifecycleDecision{}, false
 }

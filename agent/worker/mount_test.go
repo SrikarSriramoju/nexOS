@@ -113,4 +113,70 @@ func TestPerformMount(t *testing.T) {
 			t.Errorf("expected FORBIDDEN, got %s", ec.Code)
 		}
 	})
+
+	t.Run("verification failure rolls back", func(t *testing.T) {
+		cases := []struct {
+			name            string
+			mountinfo       string
+			verificationErr bool
+		}{
+			{name: "missing", verificationErr: true},
+			{name: "not-read-only", mountinfo: "36 35 8:1 / " + filepath.Join(tmpBase, "usb-not-read-only") + " rw,relatime - vfat /dev/sda1 rw\n"},
+		}
+
+		for _, tc := range cases {
+			tc := tc
+			t.Run(tc.name, func(t *testing.T) {
+				oldExec := execCommand
+				oldRollback := unmountExecCommand
+				oldInfoPath := mountinfoPath
+				defer func() {
+					execCommand = oldExec
+					unmountExecCommand = oldRollback
+					mountinfoPath = oldInfoPath
+				}()
+
+				if tc.verificationErr {
+					mountinfoPath = filepath.Join(tmpBase, "missing-mountinfo")
+				} else {
+					mountinfoPath = tmpMountinfo.Name()
+					tmpMountinfo.Truncate(0)
+					tmpMountinfo.Seek(0, 0)
+				}
+
+				execCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+					if tc.mountinfo != "" {
+						tmpMountinfo.WriteString(tc.mountinfo)
+					}
+					return exec.Command("true")
+				}
+				rollbackCalled := false
+				unmountExecCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+					if name != "/usr/bin/umount" || len(args) != 1 || args[0] != filepath.Join(tmpBase, "usb-"+tc.name) {
+						t.Fatalf("unexpected rollback command %q %#v", name, args)
+					}
+					if _, ok := ctx.Deadline(); !ok {
+						t.Fatal("rollback command must have a deadline")
+					}
+					rollbackCalled = true
+					return exec.Command("true")
+				}
+
+				_, ec := PerformMount(MountRequest{
+					Device:     "/dev/disk/by-id/usb-test",
+					MountName:  "usb-" + tc.name,
+					FileSystem: "vfat",
+				})
+				if ec == nil || ec.Code != ErrInternalError {
+					t.Fatalf("error=%v, want INTERNAL_ERROR", ec)
+				}
+				if !rollbackCalled {
+					t.Fatal("expected rollback unmount")
+				}
+				if _, err := os.Stat(filepath.Join(tmpBase, "usb-"+tc.name)); !os.IsNotExist(err) {
+					t.Fatalf("expected empty rollback target to be removed, err=%v", err)
+				}
+			})
+		}
+	})
 }

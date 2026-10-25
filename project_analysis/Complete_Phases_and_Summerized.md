@@ -143,7 +143,7 @@ System power is explicitly described as **battery-side power, not wall power**. 
 
 ### Resumed Phase 5 — Privileged `nexos-agent`
 
-**Status: IN PROGRESS**
+**Status: VERIFIED for implemented current scope**
 
 **Goal:** Create the narrow root-capable Linux bridge required for privileged operations while preserving the central privilege boundary: Spring Boot remains unprivileged and the agent is the only root-capable NexOS process.
 
@@ -163,7 +163,7 @@ System power is explicitly described as **battery-side power, not wall power**. 
 - **Stage 2E — Spring Boot AgentClient: VERIFIED.** Unix-domain transport, bounded request/response handling, timeout, response validation, fail-closed exception types, backend tests, and live privileged E2E verification are complete.
 - **Stage 2E-B — Backend Integration / E2E: VERIFIED.** Authenticated Spring Boot requests successfully crossed the AF_UNIX boundary to the root agent and restarted the allow-listed test service in an isolated systemd environment.
 - **Stage 3 — Production OS peer identity: VERIFIED.** The temporary UID environment override was removed; the agent now requires `--allowed-peer-user` and enforces matching Linux `SO_PEERCRED` UID. Rogue same-group users were rejected in isolated verification while the legitimate `nexos-backend` caller succeeded.
-- **Stage 4 — Standalone read-only mount worker: VERIFIED.** The worker uses a constrained AF_UNIX protocol, USB persistent-path validation, block-device/sysfs validation, filesystem allow-list, fixed `/DATA/nexos-mounts` targets, strict mount-name validation, fixed read-only `/usr/bin/mount` execution, bounded timeout, and `SO_PEERCRED`. Native-host verification confirmed the worker shares the host mount namespace, successfully mounted a physical USB partition read-only, host `findmnt` observed the mount, writes failed with `Read-only file system`, no test file was created, and cleanup succeeded. The standalone hardware gate uses a temporary root peer configuration; dedicated `nexos-agent` peer integration remains next.
+- **Stage 4 — Additional privileged operations: VERIFIED for implemented current scope.** The isolated VM evidence covers the production mount peer path for safe failure cases (`nexos-agent` → worker, root rejection, root proxy path, and backend → agent → proxy → worker audit/error propagation), the authenticated physical USB mount/unmount lifecycle, and a controlled runtime rollback after a real USB mount command returned success. The physical lifecycle showed HTTP 200 responses, host-visible `vfat` `ro,relatime` state, `EROFS` write rejection, automatic target cleanup, and matching audit success pairs. The runtime rollback showed a bounded unmount rollback, no remaining mount, safe target cleanup, and a matching failed audit pair. Stage 4C constrained network configuration and Stage 4D fixed-argv power operations are also verified. The audit policy is implemented and tested with write/sync/close durability checks, fail-closed pre-audit behavior, explicit `AUDIT_FAILURE` completion semantics, and trusted-peer denied-attempt records.
 
 **Phase 5 implementation sequence:**
 
@@ -222,9 +222,22 @@ The agent must never expose `exec(anyString)`, `sh -c` with user-controlled inpu
 
 ### Resumed Phase 7 — Agent-Backed Storage and Network Management
 
-**Status: PLANNED**
+**Status: PLANNED — roadmap audit complete; implementation not started**
 
-Move privileged storage/network operations behind the agent with strong confirmation and auditability.
+Phase 5 already supplies the narrow privileged primitives for the current
+scope: authenticated read-only USB mount/unmount, constrained manual/static/
+DHCP network configuration, reboot/shutdown, peer authentication, strict
+validation, audit records, and isolated-VM evidence. Phase 7 must not rebuild
+those operations. Its smallest justified scope is the missing product
+integration and safety layer: read-only storage/device inventory, Admin-only
+mount/unmount workflows, Admin-only network-configuration workflows, explicit
+confirmation, source-IP-aware backend audit correlation, pre/post state
+display, and recovery-oriented isolated-VM acceptance tests.
+
+The following remain outside this initial Phase 7 slice: storage pools,
+formatting, general filesystem repair/configuration, DNS management, arbitrary
+route/firewall/VLAN/Wi-Fi operations, and automatic rollback of externally
+managed network state. Those require separate design and recovery gates.
 
 ### Resumed Phase 8 — Docker and App Store Hardening
 
@@ -269,7 +282,7 @@ Phase 3  File hardening + audit                    VERIFIED
    ↓
 Phase 4  System/Storage/Network/Settings/Hardware VERIFIED
    ↓
-Phase 5  nexos-agent                               IN PROGRESS
+Phase 5  nexos-agent                               VERIFIED for implemented current scope
    ├─ Stage 1                                    VERIFIED
    ├─ Stage 2A                                   VERIFIED
    ├─ Stage 2B                                   VERIFIED
@@ -278,7 +291,7 @@ Phase 5  nexos-agent                               IN PROGRESS
    ├─ Stage 2E                                   VERIFIED
    ├─ Stage 2E-B                                 VERIFIED
    ├─ Stage 3                                   VERIFIED
-   └─ Stage 4                                   VERIFIED (standalone mount worker)
+   └─ Stage 4                                   VERIFIED for implemented current scope
    ↓
 Phase 6  Web Terminal                              VERIFIED
    ↓
@@ -304,7 +317,7 @@ Phase 12 AI ops assistant                          PLANNED
 | Phase 2 | `task-07-auth-session-cookie-fixes.md` | VERIFIED |
 | Phase 3 | `task-05-file-service-hardening-audit.md` | VERIFIED |
 | Phase 4 | `task-02-system-storage-network-settings-pages.md` | VERIFIED |
-| Phase 5 | `task-04-nexos-agent.md` | IN PROGRESS |
+| Phase 5 | `task-04-nexos-agent.md` | VERIFIED for implemented current scope |
 | Phase 6 | `task-03-web-terminal.md` + `task-03-web-terminal-verification.md` | VERIFIED |
 | Phase 7 | `task-02` + `task-04` + architecture docs | PLANNED |
 | Phase 8 | `task-08-docker-socket-security.md` + architecture 05/07 | PLANNED |
@@ -326,9 +339,13 @@ Do not mark a phase `VERIFIED` simply because files were created.
 
 ## 8. Current Resume Point
 
-**Resumed Phase 5 — privileged `nexos-agent`, Stage 4 — Additional Privileged Operations** remains the active upstream phase. Stage 4C network configuration is verified; Stage 4D power operations are implemented and unit-tested, with successful power-state execution intentionally restricted to an isolated-VM gate.
+**Resumed Phase 7 — Agent-backed Storage and Network Management** is the next
+implementation phase. Phase 5's mount/unmount and network primitives are
+verified for their implemented current scope; Phase 7 should add integration,
+confirmation, state visibility, and recovery evidence without changing the
+privileged architecture.
 
-Stage 3 (production OS peer identity) and Stage 4C network configuration are VERIFIED. Stage 4D power operations are implemented and unit-tested; successful reboot/poweroff remains an explicitly isolated runtime gate.
+Stage 3 (production OS peer identity), Stage 4C network configuration, and Stage 4D power operations are VERIFIED. Stage 4D was exercised only in the disposable isolated VM; no host power operation was run.
 
 Phase 6 — Web Terminal is verified for the implemented v1 scope. Production TLS/reverse-proxy and 2FA controls remain in the later production security gate.
 

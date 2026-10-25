@@ -42,8 +42,16 @@ Create the socket client group when it does not already exist:
 sudo groupadd --system nexos-agent-clients
 ```
 
-Create the dedicated non-root `nexos-agent` identity used by the
-mount-worker and network-worker peer-authentication gates:
+The supplied `nexos-agent.sysusers` file creates the dedicated non-root
+`nexos-agent` identity used by the mount-worker and network-worker
+peer-authentication gates. Install/apply it before enabling the worker units:
+
+```bash
+sudo install -o root -g root -m 0644 agent/systemd/nexos-agent.sysusers /usr/lib/sysusers.d/nexos-agent.conf
+sudo systemd-sysusers /usr/lib/sysusers.d/nexos-agent.conf
+```
+
+If the host does not use systemd-sysusers, create the equivalent identity:
 
 ```bash
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin nexos-agent
@@ -187,6 +195,18 @@ socket. It is a framed PTY stream, not a TCP listener.
 
 ## Mount-worker runtime
 
+The worker has only `CAP_SYS_ADMIN`; it intentionally does not receive DAC
+override or ownership-changing capabilities. Create the managed mount root as
+a root-owned directory before starting the worker:
+
+```bash
+sudo install -d -o root -g root -m 0755 /DATA/nexos-mounts
+```
+
+The backend may read mounted content through the resulting `0755` mount
+directories, but it must not own or create entries directly under the managed
+mount root.
+
 The mount worker intentionally remains root because mounting a host filesystem
 requires `CAP_SYS_ADMIN`. Its trusted peer is **not root**. The worker checks
 the connecting process UID against the dedicated `nexos-agent` account using
@@ -238,9 +258,14 @@ Confirm:
 ```bash
 id nexos-agent
 sudo systemctl show nexos-agent.service -p User -p Group
+sudo systemctl show nexos-mount-proxy.service \
+  -p User -p Group -p CapabilityBoundingSet -p AmbientCapabilities
 sudo systemctl show nexos-mount-worker.service -p User -p Group -p CapabilityBoundingSet
 sudo stat -c '%A %U:%G %n' /run/nexos-mount-worker.sock
 ```
+
+The mount proxy is unprivileged and has empty capability bounding and ambient
+sets. The mount worker is the only process in this path with `CAP_SYS_ADMIN`.
 
 ## Network-worker runtime
 

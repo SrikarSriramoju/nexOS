@@ -44,7 +44,15 @@ Hardening must be revisited whenever a new privileged action requires additional
 
 Every currently privileged action is audited immediately before execution and after execution. The audit event contains request identity, application role, Unix peer PID/UID/GID, phase, outcome, and error code when applicable. Request payloads are intentionally not logged.
 
-Failure to write the pre-execution audit event fails closed and prevents the privileged action from running. Post-execution audit failure is logged to the service journal because the operation has already happened.
+Failure to write the pre-execution audit event fails closed and prevents the privileged action from running. Audit writes require a successful write, `fsync`/`Sync`, and close. If the privileged operation has already completed but its completion event cannot be durably persisted, the agent does not report success or retry/rollback the operation; it returns the explicit `AUDIT_FAILURE` outcome and logs the condition to the service journal. The operation's actual state must be reconciled separately.
+
+Requests rejected after a trusted backend peer is identified (for example, a
+wrong application role) receive a `phase=rejected`, `outcome=denied` audit
+event using the trusted Unix peer credentials. Malformed requests and
+untrusted peers are not written to the privileged audit file because their
+application identity is untrusted and they could otherwise flood the audit
+store; they are rejected fail-closed and logged only through normal service
+diagnostics.
 
 ## Trusted caller model
 

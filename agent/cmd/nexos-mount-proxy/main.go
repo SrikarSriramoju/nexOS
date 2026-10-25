@@ -17,7 +17,34 @@ const (
 	protocolMaxBytes = 4096
 	ioTimeout        = 20 * time.Second
 	workerSocketPath = "/run/nexos-mount-worker.sock"
+	protocolVersion  = "v1"
 )
+
+type mountProxyRequest struct {
+	Version    string `json:"version"`
+	RequestID  string `json:"requestId"`
+	Action     string `json:"action"`
+	Device     string `json:"device"`
+	MountName  string `json:"mountName"`
+	FileSystem string `json:"filesystem"`
+}
+
+type mountProxyResponseData struct {
+	Device         string `json:"device"`
+	ResolvedDevice string `json:"resolvedDevice"`
+	FileSystem     string `json:"filesystem"`
+	MountPoint     string `json:"mountPoint"`
+	Mounted        bool   `json:"mounted"`
+	ReadOnly       bool   `json:"readOnly"`
+}
+
+type mountProxyResponse struct {
+	Version   string                  `json:"version"`
+	RequestID string                  `json:"requestId"`
+	Status    string                  `json:"status"`
+	Error     *string                 `json:"error"`
+	Data      *mountProxyResponseData `json:"data,omitempty"`
+}
 
 func main() {
 	listenPIDStr := os.Getenv("LISTEN_PID")
@@ -70,6 +97,11 @@ func handleConnection(conn net.Conn) {
 		log.Printf("proxy rejected request: %v", err)
 		return
 	}
+	var requestEnvelope mountProxyRequest
+	if err := decodeSingleJSONObject(request, &requestEnvelope); err != nil {
+		log.Printf("proxy rejected request: %v", err)
+		return
+	}
 
 	worker, err := net.DialTimeout("unix", workerSocketPath, ioTimeout)
 	if err != nil {
@@ -90,13 +122,9 @@ func handleConnection(conn net.Conn) {
 		}
 	}
 
-	response, err := io.ReadAll(io.LimitReader(worker, protocolMaxBytes+1))
+	response, err := readWorkerResponse(worker, requestEnvelope.RequestID)
 	if err != nil {
-		log.Printf("proxy failed to read worker response: %v", err)
-		return
-	}
-	if len(response) == 0 || len(response) > protocolMaxBytes {
-		log.Printf("proxy received invalid worker response size: %d", len(response))
+		log.Printf("proxy received invalid worker response: %v", err)
 		return
 	}
 	if _, err := conn.Write(response); err != nil {
@@ -130,26 +158,64 @@ func authenticateRootPeer(conn net.Conn) error {
 }
 
 func readSingleJSON(reader io.Reader) ([]byte, error) {
-	data, err := io.ReadAll(io.LimitReader(reader, protocolMaxBytes+1))
+	data, err := readBoundedJSON(reader)
 	if err != nil {
 		return nil, fmt.Errorf("read request: %w", err)
 	}
-	if len(data) == 0 || len(data) > protocolMaxBytes {
-		return nil, fmt.Errorf("request exceeds %d bytes", protocolMaxBytes)
-	}
-
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	var object map[string]json.RawMessage
-	if err := decoder.Decode(&object); err != nil {
-		return nil, fmt.Errorf("invalid JSON request")
-	}
-	var extra any
-	if err := decoder.Decode(&extra); err != io.EOF {
-		return nil, fmt.Errorf("request must contain exactly one JSON object")
-	}
-	if object == nil {
-		return nil, fmt.Errorf("request must be a JSON object")
+	var request mountProxyRequest
+	if err := decodeSingleJSONObject(data, &request); err != nil {
+		return nil, fmt.Errorf("invalid JSON request: %w", err)
 	}
 	return data, nil
+}
+
+func readWorkerResponse(reader io.Reader, requestID string) ([]byte, error) {
+	data, err := readBoundedJSON(reader)
+	if err != nil {
+		return nil, fmt.Errorf("read response: %w", err)
+	}
+	var response mountProxyResponse
+	if err := decodeSingleJSONObject(data, &response); err != nil {
+		return nil, fmt.Errorf("invalid JSON response: %w", err)
+	}
+	if response.Version != protocolVersion {
+		return nil, fmt.Errorf("response version mismatch")
+	}
+	if response.RequestID != requestID {
+		return nil, fmt.Errorf("response requestId mismatch")
+	}
+	return data, nil
+}
+
+func readBoundedJSON(reader io.Reader) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(reader, protocolMaxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) == 0 || len(data) > protocolMaxBytes {
+		return nil, fmt.Errorf("JSON exceeds %d bytes", protocolMaxBytes)
+	}
+	return data, nil
+}
+
+func decodeSingleJSONObject(data []byte, target any) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	var object map[string]json.RawMessage
+	if err := decoder.Decode(&object); err != nil {
+		return fmt.Errorf("expected a JSON object")
+	}
+	var extra json.RawMessage
+	if err := decoder.Decode(&extra); err != io.EOF {
+		return fmt.Errorf("must contain exactly one JSON object")
+	}
+	if object == nil {
+		return fmt.Errorf("expected a JSON object")
+	}
+
+	decoder = json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		return fmt.Errorf("does not match the expected schema")
+	}
+	return nil
 }

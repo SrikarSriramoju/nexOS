@@ -38,4 +38,26 @@ Unit tests cover fixed argv, payload rejection, runner failure handling, and bac
 
 Runtime verification must be performed only in an isolated test environment because successful execution intentionally changes the host power state.
 
+### Isolated VM runtime receipt — 2026-10-18
+
+On the disposable Multipass VM `nexos-stage2e`, authenticated Admin requests
+were sent through the running Spring Boot backend:
+
+- `POST /api/system/power/reboot` caused the VM to enter `Restarting`, then
+  return to `Running`.
+- After the reboot, `nexos-agent.service` restarted with both Unix sockets
+  present and the backend was safely started again.
+- `POST /api/system/power/shutdown` caused the VM to enter `Stopped`.
+- The VM was started again and the backend was safely started for post-gate
+  verification.
+- `/var/lib/nexos-agent/audit.jsonl` contained matching accepted/success
+  before/after pairs for both operations, with peer UID `995`:
+
+```text
+system.reboot  target=reboot   before=accepted  after=success
+system.shutdown target=poweroff before=accepted after=success
+```
+
+No power operation was executed on the development host.
+
 GitHub Actions CI verification is currently blocked by the repository/account billing restriction shown in the GitHub Actions UI.

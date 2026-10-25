@@ -24,6 +24,10 @@ a separate AF_UNIX stream so terminal bytes do not share ordinary RPC framing.
 - Structured errors.
 - Privileged actions are explicit, validated, audited, and delegated to
   constrained workers where required.
+- Audit records are accepted only after write, sync, and close succeed. A
+  completion-audit failure returns `AUDIT_FAILURE` rather than a misleading
+  success; the agent never retries an operation that may already have taken
+  effect.
 - The terminal stream is Admin-only and starts a non-root `nexos-shell` PTY.
 
 ### Request envelope

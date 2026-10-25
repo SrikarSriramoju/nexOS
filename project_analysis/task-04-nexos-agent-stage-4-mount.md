@@ -1,5 +1,12 @@
 # Phase 5 Stage 4 — Mount Privileged Operation
 
+> **Evidence status note — 2026-10-18:** This document records the physical-USB
+> verification procedure and both historical and current receipts. The current
+> continuation reproduced the production peer path on `nexos-stage4d-vm` for
+> safe failures and a successful authenticated physical lifecycle using the
+> disposable USB fixture. See `project_analysis/phase-0-6-acceptance-matrix.md`
+> for the consolidated phase status.
+
 Status: VERIFIED
 
 ## Objective
@@ -42,7 +49,7 @@ Implemented in this stage:
 - encrypted-volume setup
 - filesystem formatting
 - automatic filesystem detection
-- unmount action
+- arbitrary unmount action (the constrained managed-target unmount path is covered by the current integration receipt)
 - generic privileged command execution
 
 ## Request payload
@@ -269,6 +276,43 @@ Cleanup then passed:
 - `lsblk` showed `/dev/sda1` with no mountpoint
 
 This is the current authoritative physical Stage 4B evidence. Earlier standalone physical evidence remains historical and is not used as proof of the integrated path.
+
+### Current continuation physical USB receipt — 2026-10-18
+
+The authenticated Admin request was repeated through the running backend in
+the isolated `nexos-stage4d-vm` QEMU guest with the disposable USB fixture
+`/dev/sda1` (vfat, label `SRILOKH`, UUID `64B4-E6CB`). The persistent device
+path was:
+
+```
+/dev/disk/by-id/usb-SRT_USB_AA45A2CAYOQ8QVKM-0:0-part1
+```
+
+Using mount name `srilokh-phase5-real`, `POST /api/storage/mount` returned HTTP
+`200` with `mounted=true`, `readOnly=true`, and `resolvedDevice=/dev/sda1`.
+Guest `findmnt` showed `vfat` and `ro,relatime`. A harmless write probe failed
+with errno 30 (`Read-only file system`). `POST /api/storage/unmount` returned
+HTTP `200`; no `/dev/sda1` mount remained and the managed target directory was
+automatically removed. The current audit log contains accepted/success
+before/after pairs for both operations.
+
+The initial attempt also exposed and resolved an installation prerequisite:
+`/DATA/nexos-mounts` must be root-owned `0755`, because the worker is limited to
+`CAP_SYS_ADMIN` and does not receive DAC override or ownership-changing
+capabilities. The prerequisite is documented in `agent/systemd/INSTALL.md`.
+
+The completion-audit policy is now explicit and tested: audit writes require
+successful write, sync, and close; a pre-operation audit failure prevents the
+mutation; and a completion-audit failure returns `AUDIT_FAILURE` without
+retrying or claiming rollback. Trusted-peer authorization denials are recorded
+as `phase=rejected`, `outcome=denied`; malformed or untrusted requests remain
+diagnostic-only to avoid logging untrusted identity data and audit-flooding.
+The controlled runtime rollback criterion was subsequently exercised in the
+restored isolated QEMU guest using a newly created disposable USB-storage
+fixture. A temporary worker binary failed after the real mount command
+returned success; bounded rollback removed the mount and empty managed target,
+and the audit log recorded the accepted/failed pair. The temporary binary,
+systemd drop-in, marker, and guest process were removed or restored afterward.
 
 ## Systemd security boundary
 

@@ -4,6 +4,10 @@
 
 **VERIFIED for the implemented v1 scope.**
 
+The final runtime pass also covered the intermittent-stream fixes: process exit
+is observed independently of client input, backend WebSocket sends are
+serialized, and ticket validation/consumption occurs before the upgrade.
+
 The terminal path is implemented as an authenticated, ticketed WebSocket that
 bridges to a dedicated AF_UNIX PTY stream owned by `nexos-agent`. The shell is
 always started as the non-root `nexos-shell` account; Java never allocates a
@@ -33,6 +37,9 @@ backend audit JSONL file.
 - The ticket endpoint rejects unauthenticated callers and non-Admin callers.
 - Tickets expire after ten seconds, are removed on first consumption, are
   bound to the issuing source IP, and are capped at 256 pending tickets.
+- The handshake interceptor consumes a valid ticket before `101 Switching
+  Protocols`; replayed, invalid, expired, non-Admin, or source-mismatched
+  tickets cannot establish a WebSocket.
 - WebSocket origins are explicit and configurable through
   `NEXOS_ALLOWED_ORIGINS`; no wildcard origin is used.
 - The WebSocket cannot supply identity, role, or a shell command. Identity and
@@ -54,9 +61,12 @@ Commands run from the repository:
 
 ```text
 backend/./mvnw -B -ntp test -q                         PASS
+backend/./mvnw -B -ntp -DskipTests package -q         PASS
 agent/go test ./...                                    PASS
 agent/go vet ./...                                     PASS
 agent/go test -race ./...                              PASS
+agent/go test -run 'TestTerminal' -count=100 ./...      PASS
+agent/go build ./...                                   PASS
 frontend/npm run lint                                  PASS
 frontend/npm run build                                 PASS
 frontend/npm audit --omit=dev --audit-level=high        PASS (0 runtime vulnerabilities)
@@ -65,7 +75,8 @@ frontend/npm audit --omit=dev --audit-level=high        PASS (0 runtime vulnerab
 The Go tests cover terminal request validation, strict JSON framing, frame
 bounds, short/partial writes, dimension limits, idle policy, process cleanup,
 and the four-session limit. The backend tests cover ticket expiry, single-use
-behavior, source binding, and resume-session metadata.
+behavior, source binding, resume-session metadata, concurrent WebSocket send
+serialization, and pre-upgrade ticket replay/source rejection.
 
 ## Isolated VM verification
 
@@ -88,6 +99,13 @@ PHASE6_WS_OK
 nexos-shell
 995
 ```
+
+The final runtime pass additionally completed 20 sequential authenticated PTY
+sessions with the expected non-root shell identity, resumed a live PTY within
+the reconnect grace period, applied a `30 x 90` PTY resize, rejected a replayed
+ticket before `101 Switching Protocols`, and rejected an untrusted Origin.
+The audit file ended with 49 `terminal.open` and 49 matching
+`terminal.close` records, with no unmatched sessions.
 
 The backend audit file recorded `terminal.open` and `terminal.close` events
 with `userId: 1` and `sourceIp: 127.0.0.1`. A direct trusted-agent stream also

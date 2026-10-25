@@ -78,6 +78,22 @@ class AgentClientTest {
     }
 
     @Test
+    void rejectsTrailingAgentResponseJson() throws Exception {
+        Path socket = tempDir.resolve("trailing.sock");
+        try (ServerSocketChannel server = openServer(socket)) {
+            ExecutorService executor = Executors.newSingleThreadExecutor();
+            try {
+                Future<?> future = executor.submit(() -> serveTrailingResponse(server));
+                AgentClient client = new AgentClient(mapper, socket.toString(), 1000);
+                assertThrows(AgentException.class, client::ping);
+                future.get(2, TimeUnit.SECONDS);
+            } finally {
+                executor.shutdownNow();
+            }
+        }
+    }
+
+    @Test
     void mapsAgentErrorToAgentException() throws Exception {
         Path socket = tempDir.resolve("error.sock");
         try (ServerSocketChannel server = openServer(socket)) {
@@ -175,6 +191,19 @@ class AgentClientTest {
              OutputStream output = Channels.newOutputStream(client)) {
             String request = readRequest(input);
             writeResponse(output, response);
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    private static void serveTrailingResponse(ServerSocketChannel server) {
+        try (var client = server.accept();
+             InputStream input = Channels.newInputStream(client);
+             OutputStream output = Channels.newOutputStream(client)) {
+            String request = readRequest(input);
+            String requestId = new ObjectMapper().readTree(request).path("requestId").asText();
+            writeResponse(output, "{\"version\":\"v1\",\"requestId\":\"" + requestId
+                    + "\",\"ok\":true,\"data\":{}}{}");
         } catch (Exception e) {
             throw new RuntimeException(e);
         }

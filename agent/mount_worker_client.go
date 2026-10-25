@@ -1,9 +1,12 @@
 package main
 
 import (
-	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"net"
 	"time"
 )
@@ -15,6 +18,7 @@ type unixWriteCloser interface {
 
 const mountWorkerSocketPath = "/run/nexos-mount-proxy.sock"
 const mountWorkerIOTimeout = 20 * time.Second
+const mountWorkerProtocolMaxBytes = 4096
 
 type mountWorkerRequest struct {
 	Version    string `json:"version"`
@@ -106,8 +110,8 @@ func (c *unixMountWorkerClient) Mount(ctx context.Context, request mountWorkerRe
 	}
 
 	var response mountWorkerResponse
-	if err := json.NewDecoder(bufio.NewReader(conn)).Decode(&response); err != nil {
-		if ctx.Err() != nil {
+	if err := decodeMountWorkerResponse(conn, &response); err != nil {
+		if ctx.Err() != nil || isMountWorkerTimeout(err) {
 			return nil, &actionError{code: errTimeout, message: "mount worker response timed out"}
 		}
 		return nil, &actionError{code: errOperationFailed, message: "invalid mount worker response"}
@@ -200,8 +204,8 @@ func (c *unixMountWorkerClient) Unmount(ctx context.Context, request mountWorker
 		return nil, &actionError{code: errOperationFailed, message: "failed to close mount worker request"}
 	}
 	var response unmountWorkerResponse
-	if err := json.NewDecoder(bufio.NewReader(conn)).Decode(&response); err != nil {
-		if ctx.Err() != nil {
+	if err := decodeMountWorkerResponse(conn, &response); err != nil {
+		if ctx.Err() != nil || isMountWorkerTimeout(err) {
 			return nil, &actionError{code: errTimeout, message: "mount worker response timed out"}
 		}
 		return nil, &actionError{code: errOperationFailed, message: "invalid mount worker response"}
@@ -223,8 +227,35 @@ func (c *unixMountWorkerClient) Unmount(ctx context.Context, request mountWorker
 }
 
 func isMountWorkerTimeout(err error) bool {
-	netErr, ok := err.(net.Error)
-	return ok && netErr.Timeout()
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
+}
+
+func decodeMountWorkerResponse(reader io.Reader, target any) error {
+	data, err := io.ReadAll(io.LimitReader(reader, mountWorkerProtocolMaxBytes+1))
+	if err != nil {
+		return err
+	}
+	if len(data) == 0 || len(data) > mountWorkerProtocolMaxBytes {
+		return fmt.Errorf("mount worker response exceeds %d bytes", mountWorkerProtocolMaxBytes)
+	}
+
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	var object map[string]json.RawMessage
+	if err := decoder.Decode(&object); err != nil || object == nil {
+		return fmt.Errorf("mount worker response must be one JSON object")
+	}
+	var extra json.RawMessage
+	if err := decoder.Decode(&extra); err != io.EOF {
+		return fmt.Errorf("mount worker response must contain exactly one JSON object")
+	}
+
+	decoder = json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		return fmt.Errorf("mount worker response does not match the expected schema: %w", err)
+	}
+	return nil
 }
 
 type unmountWorkerData struct {

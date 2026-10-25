@@ -20,7 +20,7 @@ public class TerminalTicketService {
     public TerminalTicketService() { this(Clock.systemUTC()); }
     TerminalTicketService(Clock clock) { this.clock = clock; }
 
-    public String issue(User user, String resumeSessionId, String sourceIp) {
+    public synchronized String issue(User user, String resumeSessionId, String sourceIp) {
         reapExpired();
         if (tickets.size() >= MAX_ACTIVE_TICKETS) {
             throw new IllegalStateException("terminal ticket capacity reached");
@@ -46,7 +46,7 @@ public class TerminalTicketService {
     }
 
     @Scheduled(fixedDelay = 30_000)
-    void reapExpired() {
+    synchronized void reapExpired() {
         Instant now = Instant.now(clock);
         tickets.entrySet().removeIf(entry -> !entry.getValue().expiresAt().isAfter(now));
     }

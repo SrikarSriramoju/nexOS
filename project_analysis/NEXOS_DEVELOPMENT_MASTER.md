@@ -135,7 +135,7 @@ The repository already contained substantial implementation when development res
 | 2 | Auth & Session Correctness | VERIFIED |
 | 3 | File Security Hardening & Audit | VERIFIED |
 | 4 | System / Storage / Network / Settings / Hardware | VERIFIED |
-| 5 | Privileged nexos-agent | IN PROGRESS |
+| 5 | Privileged nexos-agent | VERIFIED for implemented current scope |
 | 6 | Web Terminal | VERIFIED |
 | 7 | Agent-backed Storage & Network | PLANNED |
 | 8 | Docker & App Store Hardening | PLANNED |
@@ -1003,7 +1003,7 @@ Phase 5 is not complete after Stage 3. The next work is incremental privileged-o
 
 ### 20.1 Stage 4 — Additional Privileged Operations
 
-Status: IN PROGRESS — Stage 4C verified; Stage 4D runtime gate remains isolated-only
+Status: VERIFIED for implemented current scope — Stage 4B physical mount-worker lifecycle and controlled runtime rollback, Stage 4C, and Stage 4D are verified; audit policy is closed in code/tests
 
 Initial safe sequence:
 
@@ -1103,27 +1103,66 @@ audit records, and known production-gate boundary.
 
 # 22. Phase 7 — Agent-backed Storage & Network
 
-Status: PLANNED
+Status: PLANNED — roadmap audit complete; implementation not started
 
-## Storage
+Phase 5 already implements and verifies the following primitives and they are
+dependencies, not Phase 7 rebuild targets:
 
-Potential privileged operations:
+| Existing primitive | Evidence | Phase 7 treatment |
+|---|---|---|
+| Read-only USB mount/unmount | `backend/.../storage/StorageController.java`, `agent/worker/*`, Stage 4B physical and rollback receipts | Integrate into UI and add explicit confirmation/state visibility |
+| Interface discovery/state | `SystemController`, `NetworkInterfaceService`, Phase 4 tests/UI | Reuse as pre/post state and inventory data |
+| Manual/static/DHCP interface configuration | `NetworkController`, `AgentOperationsService`, `agent/networkworker`, `agent/STAGE-4C-NETWORK.md` | Integrate into UI and add confirmation/recovery evidence |
+| Peer identity, validation, AF_UNIX, audit | `agent/main.go`, proxy/worker units, protocol tests | Preserve; add backend source-IP correlation where needed |
 
-- mount
-- unmount
-- filesystem operations requiring privilege
-- storage configuration
-- pool operations
+## Capability gap matrix
 
-## Network
+### Storage
 
-Potential operations:
+| Capability | Status | Evidence / gap |
+|---|---|---|
+| Mount and unmount | **IMPLEMENTED AND VERIFIED** | Admin-only REST endpoints, strict Bean Validation, agent/proxy/worker path, physical read-only lifecycle and runtime rollback receipts; no frontend workflow yet |
+| Storage discovery and device information | **MISSING** | Current `/api/system/storage` reports aggregate `/DATA` totals only; no device/partition/inventory endpoint or UI |
+| Filesystem information and privileged filesystem operations | **IMPLEMENTED BUT INCOMPLETE** | Filesystem allow-list and requested-type verification exist for mount; no general filesystem inventory, repair, formatting, or configuration API—and those should not be assumed safe defaults |
+| Storage configuration | **MISSING** | No storage-configuration controller, service, UI, or agent action beyond managed mount/unmount |
+| Storage pools and lifecycle | **MISSING** | No pool model, API, worker action, rollback model, or isolated acceptance evidence |
+| Authorization, confirmation, audit, rollback, recovery | **IMPLEMENTED BUT INCOMPLETE** | Admin authorization, peer checks, durable agent audit, and mount rollback exist; no Phase 7 UI confirmation, source-IP-correlated backend audit workflow, or pool/network-style recovery model |
 
-- interface configuration
-- addresses
-- routes
-- DNS
-- network state
+### Network
+
+| Capability | Status | Evidence / gap |
+|---|---|---|
+| Interface discovery and state | **IMPLEMENTED AND VERIFIED** | `NetworkInterfaceService`, `/api/system/network/interfaces`, Network page, Phase 4 tests and runtime evidence |
+| Interface configuration | **IMPLEMENTED AND VERIFIED** | Admin-only `/api/system/network/configure`; manual/static/DHCP worker operations; Stage 4C isolated-VM verification |
+| IP addresses and routes | **IMPLEMENTED BUT INCOMPLETE** | Addresses are exposed read-only; static IPv4 and optional default-route replacement are supported; no route inventory or general route lifecycle API |
+| DNS configuration | **MISSING** | No DNS action, controller, UI, validation, or recovery design |
+| Apply, validate, and recover from network changes | **IMPLEMENTED BUT INCOMPLETE** | Input and worker validation plus bounded command errors exist; automatic rollback/recovery is explicitly not claimed by Stage 4C |
+| Authorization, confirmation, auditing, failure recovery | **IMPLEMENTED BUT INCOMPLETE** | Admin/RBAC, trusted peer, strict schemas, and agent audit exist; no explicit confirmation workflow, backend source-IP correlation, or automatic recovery for changes that disconnect the host |
+
+## Smallest justified Phase 7 scope
+
+1. Add read-only storage inventory and managed-mount state endpoints/UI; do not
+   expose arbitrary block devices or formatting.
+2. Add Admin-only mount/unmount UI workflows over the existing REST endpoints,
+   including a server-issued, single-use confirmation for each high-impact
+   mutation and clear target/filesystem/read-only presentation.
+3. Add Admin-only network configuration UI over the existing manual/static/DHCP
+   endpoint, with a pre-change state view, explicit confirmation, and a
+   post-change verification view.
+4. Add backend audit correlation for these workflows so authenticated user,
+   source IP, target/interface, requested change, result, and uncertainty are
+   visible together without trusting client-supplied identity.
+5. Add isolated-VM acceptance procedures for storage inventory/mount/unmount
+   and network manual/static/DHCP flows, including cleanup and recovery checks.
+
+## Explicit exclusions for this slice
+
+- no new root commands or generic `agent.exec` API;
+- no rebuild of mount/unmount/network primitives;
+- no storage pools, RAID/mergerfs lifecycle, formatting, fsck, or read-write mounts;
+- no DNS, arbitrary routes, firewall, VLAN, Wi-Fi, bridge, or NetworkManager API;
+- no automatic rollback claim for externally managed network state;
+- no Phase 8 Docker/App Store work.
 
 ## Mandatory flow
 
@@ -1500,7 +1539,7 @@ At the time this document is written:
     Phase 3   VERIFIED
     Phase 4   VERIFIED
 
-    Phase 5   IN PROGRESS
+    Phase 5   VERIFIED for implemented current scope
       Stage 1      VERIFIED
       Stage 2A     VERIFIED
       Stage 2B     VERIFIED
@@ -1508,8 +1547,12 @@ At the time this document is written:
       Stage 2D     VERIFIED
       Stage 2E     VERIFIED
       Stage 2E-B   VERIFIED
+      Stage 3      VERIFIED
+      Stage 4B     VERIFIED for physical mount/unmount lifecycle and runtime rollback
+      Stage 4C     VERIFIED
+      Stage 4D     VERIFIED
 
-    Phase 6   PLANNED
+    Phase 6   VERIFIED for implemented v1 scope
     Phase 7   PLANNED
     Phase 8   PLANNED
     Phase 9   PLANNED
@@ -1519,14 +1562,13 @@ At the time this document is written:
 
 ## Immediate resume point
 
-1. Preserve the verified Stage 2E/2E-B transport and backend integration boundary.
-2. Remove the temporary development peer-UID trust mechanism from production deployment.
-3. Expand the privileged agent incrementally with narrowly allow-listed operations.
-4. Add capability minimization and complete audit coverage for every privileged mutation.
-5. Add PTY/session infrastructure for the future Web Terminal.
-6. Run the Phase 5 completion/security gate.
-7. Mark Phase 5 VERIFIED only after all remaining privileged-agent requirements pass.
-8. Only then begin Phase 6 — Web Terminal.
+1. Preserve the verified Stage 2E/2E-B transport and production peer-identity boundary.
+2. Preserve the verified Phase 6 v1 terminal boundary and its isolated-VM evidence.
+3. Preserve the verified Phase 5 privileged-agent boundary and its isolated-VM
+   evidence for the implemented current scope.
+4. Keep TLS/WSS, 2FA, production reverse-proxy controls, broader rate limiting,
+   Docker hardening, and backup/restore verification in the later Phase 10
+   production security gate.
 
 ---
 

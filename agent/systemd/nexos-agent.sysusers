@@ -1,1 +1,2 @@
 g nexos-agent-clients - - -
+u nexos-agent - "NexOS mount/network proxy" - /usr/sbin/nologin

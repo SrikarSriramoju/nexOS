@@ -1,6 +1,7 @@
 package com.nexos.agent;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -157,7 +158,9 @@ public class AgentClient {
     private JsonNode parseResponse(byte[] bytes, String requestId) {
         final JsonNode response;
         try {
-            response = objectMapper.readTree(bytes);
+            response = objectMapper.reader()
+                    .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                    .readTree(bytes);
         } catch (IOException e) {
             throw new AgentException("invalid response from nexos-agent", e);
         }

@@ -72,7 +72,7 @@ We’ll note where agent calls go.
    - Validate JWT, issue random UUID ticket (valid 10s), store ticket → userId in cache (e.g., Caffeine or Redis).
    - Return ticket string.
 2. **Create `TerminalWebSocketHandler.java`** (extend `TextWebSocketHandler` or use `@ServerEndpoint`):
-   - On handshake: extract `ticket` query param, validate against cache, immediately delete ticket (single-use).
+   - Before the WebSocket upgrade: extract the `ticket` query param, validate against cache, immediately delete the ticket (single-use), and bind the validated ticket to the handshake attributes.
    - Extract userId from ticket cache, enforce role: only `ADMIN` allowed.
    - Call `agent.openTerminal(userId, cols, rows)` → get session handle.
    - Set up bidirectional piping: 
@@ -163,7 +163,7 @@ Frontend pages:
 ## 🔒 Security
 - **PTY allocation must happen in agent** (doc 04 §5) — never `Runtime.exec("bash")` in Java.
 - **Shell runs as restricted user** (doc 06 §6): default to dedicated `nexos-shell` or same as backend `nexos` user; root only as explicit, re-authenticated opt-in (out of scope for v1).
-- **WS upgrade only after ticket validation** — prevents unauthenticated WS connections.
+- **WS upgrade only after ticket validation** — the handshake interceptor rejects missing, expired, replayed, non-Admin, or source-mismatched tickets before the server returns `101 Switching Protocols`.
 - **Ticket is single-use and short-lived** (10s) — mitigates theft.
 - **RBAC enforcement server-side** (doc 07 §6) — `@PreAuthorize` or manual check in WS handler for `ADMIN` role.
 - **Audit log** (doc 07 §9) — log session start/end (user, timestamp, source IP).

@@ -56,5 +56,8 @@ func PerformUnmount(req UnmountRequest) (*UnmountResult, *ErrorCode) {
 	if mounted {
 		return nil, NewErrorCode(ErrInternalError, "unmount command succeeded but mount remains")
 	}
+	if err := os.Remove(target); err != nil {
+		return nil, NewErrorCode(ErrInternalError, "failed to remove mount target")
+	}
 	return &UnmountResult{Device: req.Device, ResolvedDevice: resolved, Filesystem: req.FileSystem, MountPoint: target, Mounted: false}, nil
 }

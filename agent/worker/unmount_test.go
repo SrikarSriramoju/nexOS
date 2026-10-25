@@ -77,6 +77,39 @@ func TestPerformUnmountSuccessUsesFixedTarget(t *testing.T) {
 	if res == nil || res.Mounted {
 		t.Fatalf("result=%#v, want unmounted", res)
 	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Fatalf("mount target still exists after successful unmount: err=%v", err)
+	}
+}
+
+func TestPerformUnmountReportsTargetCleanupFailure(t *testing.T) {
+	base, infoPath := setupUnmountDevice(t)
+	target := filepath.Join(base, "usb1")
+	if err := os.Mkdir(target, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(target, "leftover"), []byte("data"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(infoPath, []byte("36 35 8:1 / "+target+" ro,relatime - vfat /dev/sda1 ro\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	oldExec := unmountExecCommand
+	t.Cleanup(func() { unmountExecCommand = oldExec })
+	unmountExecCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		if err := os.WriteFile(infoPath, nil, 0600); err != nil {
+			t.Fatalf("clear mountinfo: %v", err)
+		}
+		return exec.Command("true")
+	}
+
+	_, ec := PerformUnmount(UnmountRequest{Device: "/dev/disk/by-id/usb-test", MountName: "usb1", FileSystem: "vfat"})
+	if ec == nil || ec.Code != ErrInternalError {
+		t.Fatalf("error=%v, want INTERNAL_ERROR", ec)
+	}
+	if _, err := os.Stat(target); err != nil {
+		t.Fatalf("target should remain when cleanup fails: %v", err)
+	}
 }
 
 func TestPerformUnmountRejectsSymlinkTarget(t *testing.T) {

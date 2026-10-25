@@ -17,6 +17,8 @@ var (
 	execCommand   = exec.CommandContext
 )
 
+const mountRollbackTimeout = 5 * time.Second
+
 type MountResult struct {
 	Device         string
 	ResolvedDevice string
@@ -90,12 +92,15 @@ func PerformMount(req MountRequest) (*MountResult, *ErrorCode) {
 	// 5. Verify mount succeeded and is read-only
 	mounted, readOnly, err := verifyMountinfo(target, resolvedDevice, req.FileSystem)
 	if err != nil {
+		rollbackMount(target)
 		return nil, NewErrorCode(ErrInternalError, "failed to verify mount state")
 	}
 	if !mounted {
+		rollbackMount(target)
 		return nil, NewErrorCode(ErrInternalError, "mount command succeeded but mount was not found in mountinfo")
 	}
 	if !readOnly {
+		rollbackMount(target)
 		return nil, NewErrorCode(ErrInternalError, "mount succeeded but is not read-only")
 	}
 
@@ -107,6 +112,22 @@ func PerformMount(req MountRequest) (*MountResult, *ErrorCode) {
 		Mounted:        true,
 		ReadOnly:       true,
 	}, nil
+}
+
+func rollbackMount(target string) {
+	ctx, cancel := context.WithTimeout(context.Background(), mountRollbackTimeout)
+	defer cancel()
+
+	// Keep rollback to the fixed, managed target. Any rollback failure is
+	// intentionally best-effort because the mount verification error is the
+	// operation's authoritative failure.
+	if err := unmountExecCommand(ctx, "/usr/bin/umount", target).Run(); err != nil {
+		return
+	}
+	// Once the rollback unmount succeeds, the fixed managed target should be
+	// empty again. Remove it only after the mount is gone; a non-empty or
+	// otherwise unsafe target is intentionally left in place for inspection.
+	_ = os.Remove(target)
 }
 
 func verifyMountinfo(target, source, fsType string) (mounted bool, readOnly bool, err error) {

@@ -100,7 +100,7 @@ No telemetry value is fabricated when the host does not expose a reliable sensor
 - [x] Dashboard hardware telemetry section implemented.
 - [x] Graceful unavailable-state handling implemented.
 - [x] Manual hardware verification performed on the development laptop.
-- [ ] Final automated backend/frontend verification after the latest telemetry changes must be recorded from the developer environment.
+- [x] Final automated backend/frontend verification is recorded in the current Phase 0–6 acceptance matrix; hardware values remain host/driver-specific.
 
 ## 🧭 Routing reference
 

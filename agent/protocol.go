@@ -12,6 +12,7 @@ const (
 	errOperationFailed = "OPERATION_FAILED"
 	errTimeout         = "TIMEOUT"
 	errInternalError   = "INTERNAL_ERROR"
+	errAuditFailure    = "AUDIT_FAILURE"
 )
 
 // Registered actions are intentionally kept explicit. Adding an action here

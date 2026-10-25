@@ -3,6 +3,7 @@ package worker
 import (
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 var mountNameRegex = regexp.MustCompile(`^[a-zA-Z0-9._-]{1,64}$`)
@@ -23,11 +24,8 @@ func ValidateRequest(req *MountRequest) *ErrorCode {
 	if req.Action != ActionMount {
 		return NewErrorCode(ErrInvalidRequest, "unsupported action")
 	}
-	if len(req.Device) == 0 || len(req.Device) > 256 {
-		return NewErrorCode(ErrInvalidRequest, "invalid device length")
-	}
-	if !strings.HasPrefix(req.Device, "/dev/disk/by-id/usb-") {
-		return NewErrorCode(ErrForbidden, "invalid device prefix")
+	if err := validateDevice(req.Device); err != nil {
+		return err
 	}
 	if len(req.MountName) == 0 || len(req.MountName) > 64 {
 		return NewErrorCode(ErrInvalidRequest, "invalid mountName length")
@@ -64,8 +62,8 @@ func ValidateUnmountRequest(req *UnmountRequest) *ErrorCode {
 	if req.Action != ActionUnmount {
 		return NewErrorCode(ErrInvalidRequest, "unsupported action")
 	}
-	if len(req.Device) == 0 || len(req.Device) > 256 || !strings.HasPrefix(req.Device, "/dev/disk/by-id/usb-") {
-		return NewErrorCode(ErrForbidden, "invalid device prefix")
+	if err := validateDevice(req.Device); err != nil {
+		return err
 	}
 	if len(req.MountName) == 0 || len(req.MountName) > 64 || req.MountName == "." || req.MountName == ".." || !mountNameRegex.MatchString(req.MountName) {
 		return NewErrorCode(ErrForbidden, "invalid mountName")
@@ -76,4 +74,17 @@ func ValidateUnmountRequest(req *UnmountRequest) *ErrorCode {
 	default:
 		return NewErrorCode(ErrForbidden, "unsupported filesystem")
 	}
+}
+
+func validateDevice(device string) *ErrorCode {
+	if len(device) == 0 || len(device) > 256 {
+		return NewErrorCode(ErrInvalidRequest, "invalid device length")
+	}
+	if strings.IndexFunc(device, unicode.IsControl) >= 0 {
+		return NewErrorCode(ErrForbidden, "device contains control characters")
+	}
+	if !strings.HasPrefix(device, "/dev/disk/by-id/usb-") {
+		return NewErrorCode(ErrForbidden, "invalid device prefix")
+	}
+	return nil
 }

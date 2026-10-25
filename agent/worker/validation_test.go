@@ -68,3 +68,44 @@ func TestValidateRequest(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateDeviceRejectsControlCharactersForMountAndUnmount(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		char string
+	}{
+		{name: "nul", char: "\x00"},
+		{name: "carriage-return", char: "\r"},
+		{name: "line-feed", char: "\n"},
+		{name: "tab", char: "\t"},
+		{name: "control", char: "\x1f"},
+		{name: "delete", char: "\x7f"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			device := "/dev/disk/by-id/usb-" + tc.char + "device"
+			mountErr := ValidateRequest(&MountRequest{
+				Version:    ProtocolVersion,
+				RequestID:  "req-control",
+				Action:     ActionMount,
+				Device:     device,
+				MountName:  "usb1",
+				FileSystem: "vfat",
+			})
+			if mountErr == nil || mountErr.Code != ErrForbidden {
+				t.Fatalf("mount validation error=%v, want FORBIDDEN", mountErr)
+			}
+
+			unmountErr := ValidateUnmountRequest(&UnmountRequest{
+				Version:    ProtocolVersion,
+				RequestID:  "req-control",
+				Action:     ActionUnmount,
+				Device:     device,
+				MountName:  "usb1",
+				FileSystem: "vfat",
+			})
+			if unmountErr == nil || unmountErr.Code != ErrForbidden {
+				t.Fatalf("unmount validation error=%v, want FORBIDDEN", unmountErr)
+			}
+		})
+	}
+}

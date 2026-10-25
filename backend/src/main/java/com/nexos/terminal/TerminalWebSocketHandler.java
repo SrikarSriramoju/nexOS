@@ -26,15 +26,20 @@ import java.nio.channels.Channels;
 import java.nio.channels.SocketChannel;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 @Component
 @RequiredArgsConstructor
 public class TerminalWebSocketHandler extends BinaryWebSocketHandler {
+    static final String TICKET_ATTRIBUTE = TerminalTicketHandshakeInterceptor.class.getName() + ".ticket";
+    static final int MAX_SESSIONS_PER_USER = 4;
     private static final Logger log = LoggerFactory.getLogger(TerminalWebSocketHandler.class);
     private static final int MAX_FRAME = 64 * 1024;
     private static final int MAX_COLS = 200;
@@ -42,19 +47,90 @@ public class TerminalWebSocketHandler extends BinaryWebSocketHandler {
     private static final Duration IDLE_TIMEOUT = Duration.ofMinutes(15);
     private static final Duration RESUME_GRACE = Duration.ofSeconds(30);
 
-    private final TerminalTicketService tickets;
     private final ObjectMapper mapper;
     private final AuditLogService audit;
     @Value("${nexos.terminal.socket:/run/nexos-terminal.sock}")
     private String socketPath;
 
     private final Map<String, SessionBridge> active = new ConcurrentHashMap<>();
+    private final Set<SessionBridge> pendingBridges = ConcurrentHashMap.newKeySet();
+    private final Object quotaLock = new Object();
+    private final Map<Long, Integer> userSessionCounts = new HashMap<>();
+    private volatile boolean shuttingDown = false;
+    private Consumer<SessionBridge> registrationHook;
+
+    @FunctionalInterface
+    interface AgentConnector {
+        void connect(SessionBridge bridge) throws IOException;
+    }
+
+    private AgentConnector agentConnector = bridge -> bridge.open();
+
+    void setAgentConnector(AgentConnector connector) {
+        this.agentConnector = connector != null ? connector : (bridge -> bridge.open());
+    }
+
+    void setRegistrationHook(Consumer<SessionBridge> hook) {
+        this.registrationHook = hook;
+    }
+
+    boolean isShuttingDown() {
+        return shuttingDown;
+    }
+
+    boolean tryAcquireSession(Long userId) {
+        synchronized (quotaLock) {
+            if (shuttingDown) {
+                return false;
+            }
+            int current = userSessionCounts.getOrDefault(userId, 0);
+            if (current >= MAX_SESSIONS_PER_USER) {
+                return false;
+            }
+            userSessionCounts.put(userId, current + 1);
+            return true;
+        }
+    }
+
+    void releaseSession(Long userId) {
+        synchronized (quotaLock) {
+            Integer current = userSessionCounts.get(userId);
+            if (current == null) {
+                return;
+            }
+            if (current <= 1) {
+                userSessionCounts.remove(userId);
+            } else {
+                userSessionCounts.put(userId, current - 1);
+            }
+        }
+    }
+
+    int getUserSessionCount(Long userId) {
+        synchronized (quotaLock) {
+            return userSessionCounts.getOrDefault(userId, 0);
+        }
+    }
+
+    int getActiveSessionCount() {
+        return active.size();
+    }
+
+    SessionBridge getActiveSession(String sessionId) {
+        return active.get(sessionId);
+    }
 
     @Override
     public void afterConnectionEstablished(WebSocketSession websocket) {
-        String ticketValue = query(websocket.getUri() == null ? null : websocket.getUri().getQuery(), "ticket");
-        TerminalTicketService.Ticket ticket = tickets.consume(ticketValue);
-        if (ticket == null || !"ADMIN".equals(ticket.role()) || !ticket.sourceIp().equals(source(websocket))) {
+        if (shuttingDown) {
+            log.warn("Rejected terminal WebSocket connection during server shutdown");
+            closeQuietly(websocket, CloseStatus.SERVICE_RESTARTED);
+            return;
+        }
+
+        Object ticketValue = websocket.getAttributes().get(TerminalWebSocketHandler.TICKET_ATTRIBUTE);
+        TerminalTicketService.Ticket ticket = ticketValue instanceof TerminalTicketService.Ticket value ? value : null;
+        if (ticket == null || !"ADMIN".equals(ticket.role()) || !source(websocket).equals(ticket.sourceIp())) {
             log.warn("Rejected terminal WebSocket ticket");
             closeQuietly(websocket, CloseStatus.POLICY_VIOLATION);
             return;
@@ -69,21 +145,60 @@ public class TerminalWebSocketHandler extends BinaryWebSocketHandler {
             return;
         }
 
-        if (active.values().stream().filter(session -> session.userId.equals(ticket.userId())).count() >= 4) {
-            closeQuietly(websocket, CloseStatus.POLICY_VIOLATION);
+        if (!tryAcquireSession(ticket.userId())) {
+            log.warn("Rejected terminal session for user {} exceeding limit of {}", ticket.userId(), MAX_SESSIONS_PER_USER);
+            closeQuietly(websocket, shuttingDown ? CloseStatus.SERVICE_RESTARTED : CloseStatus.POLICY_VIOLATION);
             return;
         }
 
         SessionBridge bridge = new SessionBridge(ticket, websocket);
+        pendingBridges.add(bridge);
         try {
-            bridge.open();
+            if (shuttingDown || bridge.isClosed()) {
+                bridge.abortSetup(CloseStatus.SERVICE_RESTARTED);
+                return;
+            }
+
+            agentConnector.connect(bridge);
+
+            if (bridge.sessionId == null || bridge.sessionId.isBlank() || bridge.sessionId.length() > 128) {
+                throw new IOException("agent returned an invalid terminal session");
+            }
+
+            if (bridge.isClosed() || shuttingDown) {
+                bridge.abortSetup(shuttingDown ? CloseStatus.SERVICE_RESTARTED : CloseStatus.SERVER_ERROR);
+                return;
+            }
+
             active.put(bridge.sessionId, bridge);
-            bridge.sendSessionMetadata();
-            audit.record(ticket.userId(), source(websocket), "terminal.open", bridge.sessionId, "success", Map.of());
+            if (registrationHook != null) {
+                registrationHook.accept(bridge);
+            }
+
+            synchronized (bridge) {
+                if (bridge.isClosed() || shuttingDown) {
+                    active.remove(bridge.sessionId, bridge);
+                    bridge.abortSetup(shuttingDown ? CloseStatus.SERVICE_RESTARTED : CloseStatus.SERVER_ERROR);
+                    return;
+                }
+                bridge.sendSessionMetadata();
+                bridge.markOpened();
+                audit.record(ticket.userId(), source(websocket), "terminal.open", bridge.sessionId, "success", Map.of());
+                bridge.startPumping();
+            }
         } catch (Exception ex) {
             log.warn("Terminal agent session could not be opened", ex);
-            bridge.closeAgent();
-            closeQuietly(websocket, CloseStatus.SERVER_ERROR);
+            bridge.abortSetup(shuttingDown ? CloseStatus.SERVICE_RESTARTED : CloseStatus.SERVER_ERROR);
+        } catch (Error err) {
+            log.error("Fatal error during terminal agent session setup", err);
+            try {
+                bridge.abortSetup(CloseStatus.SERVER_ERROR);
+            } catch (Throwable cleanupEx) {
+                err.addSuppressed(cleanupEx);
+            }
+            throw err;
+        } finally {
+            pendingBridges.remove(bridge);
         }
     }
 
@@ -133,6 +248,9 @@ public class TerminalWebSocketHandler extends BinaryWebSocketHandler {
 
     @Scheduled(fixedDelay = 30_000)
     void reapExpiredSessions() {
+        if (shuttingDown) {
+            return;
+        }
         Instant now = Instant.now();
         for (SessionBridge bridge : active.values()) {
             if (Duration.between(bridge.lastActivity, now).compareTo(IDLE_TIMEOUT) > 0
@@ -145,13 +263,23 @@ public class TerminalWebSocketHandler extends BinaryWebSocketHandler {
 
     @PreDestroy
     void closeAll() {
+        synchronized (quotaLock) {
+            shuttingDown = true;
+        }
+        for (SessionBridge bridge : pendingBridges) {
+            bridge.abortSetup(CloseStatus.SERVICE_RESTARTED);
+        }
+        pendingBridges.clear();
         for (SessionBridge bridge : active.values()) {
             bridge.closeNow("server_shutdown");
         }
         active.clear();
+        synchronized (quotaLock) {
+            userSessionCounts.clear();
+        }
     }
 
-    private final class SessionBridge {
+    final class SessionBridge {
         private final Long userId;
         private final String username;
         private final String role;
@@ -164,8 +292,28 @@ public class TerminalWebSocketHandler extends BinaryWebSocketHandler {
         private volatile DataOutputStream agentOutput;
         private final String sourceIp;
         private volatile boolean closed;
+        private final AtomicBoolean quotaReleased = new AtomicBoolean(false);
+        private volatile boolean auditOpened;
 
-        private SessionBridge(TerminalTicketService.Ticket ticket, WebSocketSession websocket) {
+        void releaseQuotaOnce() {
+            if (quotaReleased.compareAndSet(false, true)) {
+                releaseSession(userId);
+            }
+        }
+
+        void markOpened() {
+            this.auditOpened = true;
+        }
+
+        boolean isAuditOpened() {
+            return auditOpened;
+        }
+
+        boolean isClosed() {
+            return closed;
+        }
+
+        SessionBridge(TerminalTicketService.Ticket ticket, WebSocketSession websocket) {
             this.userId = ticket.userId();
             this.username = ticket.username();
             this.role = ticket.role();
@@ -173,10 +321,19 @@ public class TerminalWebSocketHandler extends BinaryWebSocketHandler {
             this.sourceIp = source(websocket);
         }
 
-        private synchronized void open() throws IOException {
-            channel = SocketChannel.open(UnixDomainSocketAddress.of(socketPath));
-            DataInputStream input = new DataInputStream(Channels.newInputStream(channel));
-            agentOutput = new DataOutputStream(Channels.newOutputStream(channel));
+        private void open() throws IOException {
+            if (closed || shuttingDown) {
+                throw new IOException("session closed before open");
+            }
+            SocketChannel sc = SocketChannel.open(UnixDomainSocketAddress.of(socketPath));
+            channel = sc;
+            if (closed || shuttingDown) {
+                closeAgent();
+                throw new IOException("session closed during open");
+            }
+            DataInputStream input = new DataInputStream(Channels.newInputStream(sc));
+            DataOutputStream output = new DataOutputStream(Channels.newOutputStream(sc));
+            agentOutput = output;
 
             JsonNode payload = mapper.createObjectNode().put("cols", 120).put("rows", 40);
             JsonNode request = mapper.createObjectNode()
@@ -186,7 +343,7 @@ public class TerminalWebSocketHandler extends BinaryWebSocketHandler {
                     .put("role", "Admin")
                     .put("action", "terminal.open")
                     .set("payload", payload);
-            writeLengthPrefixed(agentOutput, mapper.writeValueAsBytes(request));
+            writeLengthPrefixed(output, mapper.writeValueAsBytes(request));
 
             byte[] responseBytes = readLengthPrefixed(input);
             JsonNode response = mapper.readTree(responseBytes);
@@ -198,11 +355,16 @@ public class TerminalWebSocketHandler extends BinaryWebSocketHandler {
             if (sessionId.isBlank() || sessionId.length() > 128) {
                 throw new IOException("agent returned an invalid terminal session");
             }
-            Thread.startVirtualThread(this::readAgent);
+        }
+
+        private synchronized void startPumping() {
+            if (!closed && !shuttingDown && channel != null) {
+                Thread.startVirtualThread(this::readAgent);
+            }
         }
 
         private synchronized boolean resume(Long requestedUserId, WebSocketSession replacement) {
-            if (closed || websocket != null || !userId.equals(requestedUserId)
+            if (closed || shuttingDown || websocket != null || !userId.equals(requestedUserId)
                     || detachedAt == null || Duration.between(detachedAt, Instant.now()).compareTo(RESUME_GRACE) > 0) {
                 return false;
             }
@@ -220,7 +382,7 @@ public class TerminalWebSocketHandler extends BinaryWebSocketHandler {
 
         private synchronized void sendSessionMetadata() throws IOException {
             if (websocket != null && websocket.isOpen()) {
-                websocket.sendMessage(new TextMessage(mapper.createObjectNode()
+                sendSynchronized(websocket, new TextMessage(mapper.createObjectNode()
                         .put("type", "session")
                         .put("sessionId", sessionId)
                         .toString()));
@@ -243,15 +405,18 @@ public class TerminalWebSocketHandler extends BinaryWebSocketHandler {
                     if (type == 1) {
                         WebSocketSession current = websocket;
                         if (current != null && current.isOpen()) {
-                            synchronized (current) {
-                                current.sendMessage(new BinaryMessage(frame(type, payload)));
+                            try {
+                                sendSynchronized(current, new BinaryMessage(frame(type, payload)));
+                            } catch (IOException ex) {
+                                detach();
                             }
                         }
                     } else if (type == 4) {
                         WebSocketSession current = websocket;
                         if (current != null && current.isOpen()) {
-                            synchronized (current) {
-                                current.sendMessage(new BinaryMessage(frame(type, payload)));
+                            try {
+                                sendSynchronized(current, new BinaryMessage(frame(type, payload)));
+                            } catch (IOException ignored) {
                             }
                         }
                         closeNow("shell_exit");
@@ -260,8 +425,10 @@ public class TerminalWebSocketHandler extends BinaryWebSocketHandler {
                         throw new IOException("unknown agent frame");
                     }
                 }
-            } catch (Exception ignored) {
+            } catch (Exception ex) {
                 if (!closed) {
+                    log.warn("Terminal agent stream ended session={} reason={}", sessionId,
+                            ex.getClass().getSimpleName());
                     closeNow("agent_disconnect");
                 }
             }
@@ -311,7 +478,40 @@ public class TerminalWebSocketHandler extends BinaryWebSocketHandler {
             }
         }
 
-        private synchronized void closeNow(String reason) {
+        void setSessionId(String sessionId) {
+            this.sessionId = sessionId;
+        }
+
+        String getSessionId() {
+            return sessionId;
+        }
+
+        synchronized void abortSetup(CloseStatus status) {
+            if (closed) {
+                return;
+            }
+            closed = true;
+            if (sessionId != null) {
+                active.remove(sessionId, this);
+            }
+            if (agentOutput != null) {
+                try {
+                    agentOutput.write(frame(3, new byte[0]));
+                    agentOutput.flush();
+                } catch (IOException ignored) {
+                    // The agent may already have closed the stream.
+                }
+            }
+            closeAgent();
+            releaseQuotaOnce();
+            WebSocketSession current = websocket;
+            websocket = null;
+            if (current != null && current.isOpen()) {
+                closeQuietly(current, status);
+            }
+        }
+
+        synchronized void closeNow(String reason) {
             if (closed) {
                 return;
             }
@@ -327,9 +527,19 @@ public class TerminalWebSocketHandler extends BinaryWebSocketHandler {
                 }
             }
             closeAgent();
+            releaseQuotaOnce();
             if (sessionId != null) {
                 active.remove(sessionId, this);
-            audit.record(userId, sourceIp, "terminal.close", sessionId, "success", Map.of("reason", reason));
+                if (auditOpened) {
+                    audit.record(
+                            userId,
+                            sourceIp,
+                            "terminal.close",
+                            sessionId,
+                            auditOutcomeForCloseReason(reason),
+                            Map.of("reason", reason)
+                    );
+                }
             }
             if (current != null && current.isOpen()) {
                 closeQuietly(current, CloseStatus.NORMAL);
@@ -382,19 +592,6 @@ public class TerminalWebSocketHandler extends BinaryWebSocketHandler {
         return allowed.containsAll(fields);
     }
 
-    private static String query(String query, String key) {
-        if (query == null) {
-            return null;
-        }
-        for (String part : query.split("&")) {
-            String[] pair = part.split("=", 2);
-            if (pair.length == 2 && pair[0].equals(key)) {
-                return pair[1];
-            }
-        }
-        return null;
-    }
-
     private static String source(WebSocketSession session) {
         if (session == null || session.getRemoteAddress() == null) {
             return "unknown";
@@ -413,5 +610,24 @@ public class TerminalWebSocketHandler extends BinaryWebSocketHandler {
         } catch (IOException ignored) {
             // Best effort close.
         }
+    }
+
+    static void sendSynchronized(WebSocketSession session, org.springframework.web.socket.WebSocketMessage<?> message)
+            throws IOException {
+        synchronized (session) {
+            session.sendMessage(message);
+        }
+    }
+
+    static String auditOutcomeForCloseReason(String reason) {
+        return switch (reason) {
+            case "shell_exit", "client_close" -> "success";
+            case "expired", "server_shutdown" -> "interrupted";
+            case "write_failed",
+                 "text_frames_not_allowed",
+                 "resume_failed",
+                 "agent_disconnect" -> "failed";
+            default -> "failed";
+        };
     }
 }

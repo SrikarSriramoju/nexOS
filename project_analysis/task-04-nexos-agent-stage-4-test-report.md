@@ -1,5 +1,10 @@
 # Phase 5 Stage 4 — Read-Only Mount Worker Test Report
 
+> This report preserves the physical Stage 4B receipt. The current acceptance
+> matrix is authoritative for the later continuation: the physical lifecycle,
+> audit durability policy, and controlled runtime rollback gate are now PASS
+> for the implemented current scope.
+
 ## Test Environment
 
 - **Host:** Dell G15 / Ubuntu development host

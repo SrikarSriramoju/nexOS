@@ -77,6 +77,52 @@ class StorageControllerTest {
     }
 
     @Test
+    void structuredWorkerErrorsMapToStableHttpStatuses() {
+        StorageController controller = controller();
+        var request = new StorageController.MountRequest("/dev/disk/by-id/usb-test", "usb-test", "vfat");
+        when(storageService.mount(request.device(), request.mountName(), request.filesystem()))
+                .thenThrow(new AgentException("agent error [NOT_FOUND]: missing"));
+        assertEquals(HttpStatus.NOT_FOUND, controller.mount(request).getStatusCode());
+
+        org.mockito.Mockito.doThrow(new AgentException("agent error [TIMEOUT]: timed out"))
+                .when(storageService).mount(request.device(), request.mountName(), request.filesystem());
+        assertEquals(HttpStatus.GATEWAY_TIMEOUT, controller.mount(request).getStatusCode());
+    }
+
+    @Test
+    void completionAuditFailureDoesNotAppearAsStorageSuccess() {
+        StorageController controller = controller();
+        var request = new StorageController.MountRequest("/dev/disk/by-id/usb-test", "usb-test", "vfat");
+        when(storageService.mount(request.device(), request.mountName(), request.filesystem()))
+                .thenThrow(new AgentException("agent error [AUDIT_FAILURE]: completion audit unavailable"));
+
+        var response = controller.mount(request);
+
+        assertEquals(HttpStatus.BAD_GATEWAY, response.getStatusCode());
+        assertEquals(java.util.Map.of("error", "storage operation completed but could not be durably audited"), response.getBody());
+    }
+
+    @Test
+    void mountRequestCarriesBoundaryValidationAnnotations() throws Exception {
+        var record = StorageController.MountRequest.class;
+        var device = component(record, "device").getAccessor();
+        var mountName = component(record, "mountName").getAccessor();
+        var filesystem = component(record, "filesystem").getAccessor();
+        assertEquals(256, device.getAnnotation(jakarta.validation.constraints.Size.class).max());
+        assertEquals("[A-Za-z0-9._-]{1,64}",
+                mountName.getAnnotation(jakarta.validation.constraints.Pattern.class).regexp());
+        assertEquals("ext4|vfat|exfat|ntfs3",
+                filesystem.getAnnotation(jakarta.validation.constraints.Pattern.class).regexp());
+    }
+
+    private static java.lang.reflect.RecordComponent component(Class<?> record, String name) {
+        return java.util.Arrays.stream(record.getRecordComponents())
+                .filter(value -> value.getName().equals(name))
+                .findFirst()
+                .orElseThrow();
+    }
+
+    @Test
     void successfulUnmountReturnsAgentData() {
         StorageController controller = controller();
         var data = mapper.createObjectNode().put("mounted", false);
@@ -94,4 +140,3 @@ class StorageControllerTest {
         assertEquals("hasRole('ADMIN')", annotation.value());
     }
 }
-

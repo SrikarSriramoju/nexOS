@@ -16,6 +16,35 @@ type testCloseWriteConn struct{ net.Conn }
 
 func (c *testCloseWriteConn) CloseWrite() error { return nil }
 
+type testReadTimeoutError struct{}
+
+func (testReadTimeoutError) Error() string   { return "read deadline exceeded" }
+func (testReadTimeoutError) Timeout() bool   { return true }
+func (testReadTimeoutError) Temporary() bool { return true }
+
+type testResponseConn struct {
+	net.Conn
+	response []byte
+	offset   int
+	timeout  bool
+}
+
+func (c *testResponseConn) Write(p []byte) (int, error) { return len(p), nil }
+func (c *testResponseConn) Close() error                { return nil }
+func (c *testResponseConn) CloseWrite() error           { return nil }
+func (c *testResponseConn) SetDeadline(time.Time) error { return nil }
+func (c *testResponseConn) Read(p []byte) (int, error) {
+	if c.timeout {
+		return 0, testReadTimeoutError{}
+	}
+	if c.offset == len(c.response) {
+		return 0, io.EOF
+	}
+	n := copy(p, c.response[c.offset:])
+	c.offset += n
+	return n, nil
+}
+
 func TestMountWorkerClientForwardsAndHalfClosesRequest(t *testing.T) {
 	socketPath := t.TempDir() + "/mount-worker.sock"
 	listener, err := net.Listen("unix", socketPath)
@@ -164,6 +193,32 @@ func TestMountWorkerClientRejectsResponseIdentityMismatch(t *testing.T) {
 	}
 }
 
+func TestMountWorkerClientRejectsMalformedOrTrailingResponse(t *testing.T) {
+	for _, response := range []string{
+		`{"version":"v1","requestId":"response-test"`,
+		`{"version":"v1","requestId":"response-test"}{}`,
+	} {
+		client := &unixMountWorkerClient{
+			socketPath: mountWorkerSocketPath,
+			dial: func(context.Context, string, string) (net.Conn, error) {
+				return &testResponseConn{response: []byte(response)}, nil
+			},
+		}
+		_, err := client.Mount(context.Background(), mountWorkerRequest{
+			Version:   mountWorkerProtocolVersion,
+			RequestID: "response-test",
+			Action:    mountWorkerActionMount,
+		})
+		if err == nil {
+			t.Fatalf("expected malformed response rejection for %s", response)
+		}
+		var actionErr *actionError
+		if !errors.As(err, &actionErr) || actionErr.code != errOperationFailed {
+			t.Fatalf("error=%v, want %s", err, errOperationFailed)
+		}
+	}
+}
+
 func TestMountWorkerClientMapsWorkerErrors(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -299,5 +354,42 @@ func TestMountWorkerClientTimeout(t *testing.T) {
 	var actionErr *actionError
 	if !errors.As(err, &actionErr) || actionErr.code != errTimeout {
 		t.Fatalf("error=%v, want %s", err, errTimeout)
+	}
+}
+
+func TestMountWorkerClientResponseReadDeadlineMapsToTimeoutForMountAndUnmount(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		action string
+	}{
+		{name: "mount", action: mountWorkerActionMount},
+		{name: "unmount", action: mountWorkerActionUnmount},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			client := &unixMountWorkerClient{
+				socketPath: mountWorkerSocketPath,
+				dial: func(context.Context, string, string) (net.Conn, error) {
+					return &testResponseConn{timeout: true}, nil
+				},
+			}
+			request := mountWorkerRequest{
+				Version:   mountWorkerProtocolVersion,
+				RequestID: "response-timeout",
+				Action:    test.action,
+			}
+			var err error
+			if test.action == mountWorkerActionMount {
+				_, err = client.Mount(context.Background(), request)
+			} else {
+				_, err = client.Unmount(context.Background(), request)
+			}
+			if err == nil {
+				t.Fatal("expected response read timeout")
+			}
+			var actionErr *actionError
+			if !errors.As(err, &actionErr) || actionErr.code != errTimeout {
+				t.Fatalf("error=%v, want %s", err, errTimeout)
+			}
+		})
 	}
 }

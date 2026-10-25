@@ -1,4 +1,13 @@
-NexOS Project Analysis: Missing Features, Bugs, and Incomplete Phases
+# NexOS Project Analysis: Historical Audit and Current-State Pointer
+
+> **Status note — 2026-10-18:** The detailed findings below are a historical
+> recovery snapshot from before the resumed Phase 0–6 implementation work. Do
+> not use its old “missing” labels as the current status. For current phase
+> status and reproduced evidence, use `Complete_Phases_and_Summerized.md`,
+> `NEXOS_DEVELOPMENT_MASTER.md`, and `phase-0-6-acceptance-matrix.md`.
+
+The historical findings remain useful for understanding why the resumed work
+was started and are preserved below rather than silently rewritten.
 
   Overview
 

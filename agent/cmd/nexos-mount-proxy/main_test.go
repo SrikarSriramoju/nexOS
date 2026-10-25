@@ -29,6 +29,42 @@ func TestReadSingleJSONRejectsTrailingObject(t *testing.T) {
 	}
 }
 
+func TestReadSingleJSONRejectsUnknownTopLevelField(t *testing.T) {
+	_, err := readSingleJSON(bytes.NewBufferString(`{"version":"v1","requestId":"r1","action":"mount","device":"/dev/test","mountName":"test","filesystem":"vfat","unknown":true}`))
+	if err == nil {
+		t.Fatal("expected unknown top-level field rejection")
+	}
+}
+
+func TestReadWorkerResponseRejectsMalformedOrTrailingJSON(t *testing.T) {
+	tests := []struct {
+		name string
+		data string
+	}{
+		{name: "malformed", data: `{"version":"v1","requestId":"r1"`},
+		{name: "trailing object", data: `{"version":"v1","requestId":"r1"}{}`},
+		{name: "trailing value", data: `{"version":"v1","requestId":"r1"}garbage`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := readWorkerResponse(bytes.NewBufferString(tt.data), "r1"); err == nil {
+				t.Fatal("expected worker response rejection")
+			}
+		})
+	}
+}
+
+func TestReadWorkerResponseRequiresV1AndMatchingRequestID(t *testing.T) {
+	for _, response := range []string{
+		`{"version":"v2","requestId":"r1"}`,
+		`{"version":"v1","requestId":"wrong"}`,
+	} {
+		if _, err := readWorkerResponse(bytes.NewBufferString(response), "r1"); err == nil {
+			t.Fatalf("expected response identity rejection for %s", response)
+		}
+	}
+}
+
 func TestReadSingleJSONRejectsOversizedRequest(t *testing.T) {
 	_, err := readSingleJSON(bytes.NewBufferString(`{"payload":"` + string(bytes.Repeat([]byte("a"), protocolMaxBytes)) + `"}`))
 	if err == nil {
